@@ -3,9 +3,15 @@
  * Copyright (C) Mathieu Carbou
  */
 #include <yasolr.h>
+#ifdef YASOLR_F1ATB_ESPNOW
+  #include <esp_wifi.h>
+#endif
 
 static Mycila::Task networkStartTask("Network Start", Mycila::Task::Type::ONCE, []() {
   ESP_LOGI(TAG, "Enable Network Services");
+#ifdef YASOLR_F1ATB_ESPNOW
+  yasolr_start_f1atb_receiver();
+#endif
 
   // Web server
   ESP_LOGI(TAG, "Enable Web Server");
@@ -74,6 +80,15 @@ void yasolr_init_network() {
         ESP_LOGI(TAG, "Starting Access Point %s", espConnect.getAccessPointSSID().c_str());
         break;
       case Mycila::ESPConnect::State::AP_STARTED:
+#ifdef YASOLR_F1ATB_ESPNOW
+        {
+          const esp_err_t result = esp_wifi_set_channel(3, WIFI_SECOND_CHAN_NONE);
+          if (result != ESP_OK)
+            ESP_LOGE(TAG, "Failed to set F1ATB access point channel 3: %s", esp_err_to_name(result));
+          else
+            ESP_LOGI(TAG, "F1ATB access point set to channel 3");
+        }
+#endif
         ESP_LOGI(TAG, "Access Point %s started with IP address %s", espConnect.getWiFiSSID().c_str(), espConnect.getIPAddress().toString().c_str());
         networkStartTask.resume();
         break;

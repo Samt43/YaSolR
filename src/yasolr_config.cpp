@@ -478,6 +478,13 @@ void yasolr_init_config() {
       reconfigureQueue.push(yasolr_configure_relay2);
 
     } else if (key == KEY_GRID_SOURCE) {
+#ifdef YASOLR_F1ATB_ESPNOW
+      if (grid.isUsing(Mycila::metric::Source::F1ATB_ESPNOW) ||
+          Mycila::metric::sourceFromString(config.getString(KEY_GRID_SOURCE)) == Mycila::metric::Source::F1ATB_ESPNOW) {
+        grid.clearMetrics();
+        f1atbSolar.clearMetrics();
+      }
+#endif
       grid.setSource(config.getString(KEY_GRID_SOURCE));
       reconfigureQueue.push([]() {
         yasolr_configure_jsy();

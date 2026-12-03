@@ -80,7 +80,7 @@
     fro_mb_server: ["Fronius Modbus TCP Server", "string"],
     grid_freq: ["Nominal Grid Frequency (0 == auto-detect)", "select", "0,50,60"],
     grid_pow_mqtt: ["Grid Power from MQTT Topic", "string"],
-    grid_source: ["Grid Source", "select", ",MQTT,Victron,Fronius,Shelly LNM,JSY-MK-163 (Serial1),JSY-MK-163 (Serial2),JSY-MK-163 (Remote),JSY-MK-227 (Serial1),JSY-MK-227 (Serial2),JSY-MK-227 (Remote),JSY-MK-229 (Serial1),JSY-MK-229 (Serial2),JSY-MK-229 (Remote),JSY-MK-193 Channel 1 (Serial1),JSY-MK-193 Channel 1 (Serial2),JSY-MK-193 Channel 1 (Remote),JSY-MK-193 Channel 2 (Serial1),JSY-MK-193 Channel 2 (Serial2),JSY-MK-193 Channel 2 (Remote),JSY-MK-194 Channel 1 (Serial1),JSY-MK-194 Channel 1 (Serial2),JSY-MK-194 Channel 1 (Remote),JSY-MK-194 Channel 2 (Serial1),JSY-MK-194 Channel 2 (Serial2),JSY-MK-194 Channel 2 (Remote),JSY-MK-333 (Serial1),JSY-MK-333 Phase A (Serial1),JSY-MK-333 Phase B (Serial1),JSY-MK-333 Phase C (Serial1),JSY-MK-333 (Serial2),JSY-MK-333 Phase A (Serial2),JSY-MK-333 Phase B (Serial2),JSY-MK-333 Phase C (Serial2),JSY-MK-333 (Remote),JSY-MK-333 Phase A (Remote),JSY-MK-333 Phase B (Remote),JSY-MK-333 Phase C (Remote)"],
+    grid_source: ["Grid Source", "select", ""],
     grid_volt_mqtt: ["Grid Voltage from MQTT Topic", "string"],
     ha_disco_enable: ["Home Assistant Integration", "switch"],
     ha_disco_topic: ["Home Assistant Discovery Topic", "string"],
@@ -220,7 +220,7 @@
       const input = document.createElement("input");
       input.setAttribute("id", key);
       input.setAttribute("type", "checkbox");
-      if (value === "true") {
+      if (value === true || value === "true") {
         input.setAttribute("checked", "checked");
       }
       cell.appendChild(input);
@@ -354,15 +354,19 @@
         });
       });
 
-    Promise.all(
-      ["/api/config", "/timezones"].map((u) =>
-        fetch(u).then((resp) => resp.json())
-      )
-    )
+    Promise.all([
+      fetch("/api/config").then((resp) => resp.json()),
+      fetch("/timezones").then((resp) => resp.json()),
+      fetch("/api/grid-sources").then((resp) => {
+        if (!resp.ok) throw new Error("Unable to load grid sources");
+        return resp.text();
+      }),
+    ])
       .then((json) => {
         console.log(json);
         const config = json[0];
         const timezones = json[1];
+        supportedConfig.grid_source[2] = json[2];
         const table = document.getElementById("config-table");
         for (const k in config) {
           if (supportedConfig[k] == undefined) {
@@ -395,7 +399,9 @@
         }
       })
       .catch((error) => {
-        console.log(error);
+        console.error(error);
+        const row = document.getElementById("config-table").insertRow(-1);
+        row.insertCell(0).textContent = "Unable to load configuration: " + error.message;
       });
   }
 

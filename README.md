@@ -15,6 +15,44 @@
 
 # Documentation
 
+## ESP32 F1ATB wiring build
+
+The `oss-f1atb-esp32` PlatformIO environment defaults to GPIO 22 for output 1's
+dimmer, GPIO 23 for zero-cross detection, and GPIO 25/26 for relays 1/2.
+Unused pin defaults are disabled, including I2C. Persisted YaSolR GPIO
+configuration can override these defaults.
+This build uses the standard MycilaPulseAnalyzer for zero-cross detection, with
+the configured `YASOLR_ZC_EVENT_SHIFT_US` event shift. The detector circuit must
+provide a defined digital input level; internal pulls are disabled. The analyzer
+reports its status and detected grid frequency through `/api/debug`.
+For F1ATB phase-control outputs, firing is inhibited until a zero-cross event is
+detected and is stopped if synchronization goes offline. This is not a mains
+isolation device: hardware faults or software failures can still leave the load
+energized.
+
+Select `F1ATB ESP-NOW` as the grid source to receive version 2 packets from
+sensor MAC `7C:D5:44:35:23:E0`. Channel 1 supplies grid measurements; channel 2
+is available under `f1atb.solar` in `/api/debug`. In access-point mode this build
+uses Wi-Fi channel 3; in station mode it follows the connected network. The
+sensor must use the same channel. MAC filtering is not authentication; the broadcast packets
+are unencrypted.
+
+The active-high onboard LED on GPIO 2 pulses for approximately 10 ms when a
+valid packet from the configured sensor is received. GPIO 2 is reserved for
+this indicator; if an existing configuration assigns it to another function,
+the indicator is disabled and a conflict is logged.
+
+Dimmer, relay and automatic routing remain subject to YaSolR configuration;
+persisted settings can override defaults. YaSolR's relay automation differs
+from the full-dimmer handover used by the previous firmware. Manual dimmer,
+bypass and calibration functions are not covered by the sensor timeout.
+The GPIO mappings, sensor reception, timeout, and zero-cross behavior require
+isolated hardware testing before connecting loads.
+
+OSS builds use the ESP-DASH master branch, which sends single-component refreshes
+as `update:components` rather than layout fragments. Reload any dashboard pages
+left open on older firmware after updating.
+
 Please look at the website to know which firmware to download and flash.
 
 👉 Website: [https://yasolr.carbou.me/](https://yasolr.carbou.me/download)

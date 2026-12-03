@@ -112,6 +112,7 @@ namespace Mycila {
       FRONIUS,
 
       SHELLY_LNM,
+      F1ATB_ESPNOW,
     };
 
     static bool isUsing(Source source, Kind kind) {
@@ -205,6 +206,7 @@ namespace Mycila {
         case Source::PZEM_SERIAL1:                 return "PZEM (Serial1)";
         case Source::PZEM_SERIAL2:                 return "PZEM (Serial2)";
         case Source::SHELLY_LNM:                   return "Shelly LNM";
+        case Source::F1ATB_ESPNOW:                 return "F1ATB ESP-NOW";
         default:                                   return "Unknown";
       }
     }
@@ -251,6 +253,7 @@ namespace Mycila {
       if (strcmp(str, "PZEM (Serial1)") == 0) return Source::PZEM_SERIAL1;
       if (strcmp(str, "PZEM (Serial2)") == 0) return Source::PZEM_SERIAL2;
       if (strcmp(str, "Shelly LNM") == 0) return Source::SHELLY_LNM;
+      if (strcmp(str, "F1ATB ESP-NOW") == 0) return Source::F1ATB_ESPNOW;
       return Source::UNKNOWN;
     }
 

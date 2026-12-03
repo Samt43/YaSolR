@@ -107,6 +107,11 @@ void rest_api() {
     config.toJson(root["config"].to<JsonObject>());
 
     grid.toJson(root["grid"].to<JsonObject>());
+#ifdef YASOLR_F1ATB_ESPNOW
+    Mycila::metric::Metrics solarMetrics;
+    if (f1atbSolar.readMetrics(solarMetrics))
+      Mycila::metric::Metrics::toJson(root["f1atb"]["solar"].to<JsonObject>(), solarMetrics);
+#endif
 
     if (jsy[0])
       jsy[0]->toJson(root["jsy"]["serial1"].to<JsonObject>());
@@ -327,6 +332,10 @@ void rest_api() {
     if (settings.size())
       config.set(settings);
     request->send(200);
+  });
+
+  webServer.on("/api/grid-sources", HTTP_GET, [](AsyncWebServerRequest* request) {
+    request->send(200, "text/plain", YASOLR_SOURCES_GRID);
   });
 
   webServer.on("/api/config", HTTP_GET, [](AsyncWebServerRequest* request) {

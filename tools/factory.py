@@ -7,6 +7,7 @@ Import("env")
 import sys
 import os
 import requests
+import subprocess
 from os.path import join, getsize
 
 sys.path.append(join(env.PioPlatform().get_package_dir("tool-esptoolpy")))
@@ -33,6 +34,7 @@ def critical(msg):
 def esptool_call(cmd):
     try:
         esptool.main(cmd)
+        return True
     except SystemExit as e:
         # Fetch sys.exit() without leaving the script
         if e.code == 0:
@@ -80,7 +82,13 @@ def generateFactoryImage(source, target, env):
 
     if fs_offset != 0:
         status("Building File System image")
-        env.Execute("pio run -t buildfs -e %s" % env["PIOENV"])
+        subprocess.run(
+            [sys.executable, "-m", "platformio", "run", "-t", "buildfs",
+             "-e", env["PIOENV"], "-d", env.subst("$PROJECT_DIR")],
+            check=True,
+        )
+        if not os.path.isfile(fs_image):
+            raise Exception("File System image not found: %s" % fs_image)
 
     factory_image = env.subst("$BUILD_DIR/${PROGNAME}.factory.bin")
 
@@ -147,7 +155,8 @@ def generateFactoryImage(source, target, env):
     # status("Using esptool.py arguments: %s" % " ".join(cmd))
 
     esptool_call(["version"])
-    esptool_call(cmd)
+    if not esptool_call(cmd):
+        raise Exception("Failed to generate factory image")
 
 
 env.AddPostAction("$BUILD_DIR/${PROGNAME}.bin", generateFactoryImage)

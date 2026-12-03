@@ -73,6 +73,11 @@ extern void yasolr_init_config();
 // Network
 extern Mycila::ESPConnect espConnect;
 extern void yasolr_init_network();
+#ifdef YASOLR_F1ATB_ESPNOW
+extern void yasolr_start_f1atb_receiver();
+extern void yasolr_init_f1atb_receiver();
+extern Mycila::metric::MetricSupport f1atbSolar;
+#endif
 
 // grid electricity
 extern Mycila::Grid grid;

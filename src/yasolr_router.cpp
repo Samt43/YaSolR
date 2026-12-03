@@ -90,8 +90,8 @@ static Mycila::Task frequencyMonitorTask("Frequency", []() {
 bool yasolr_isCycleStealingDimmer(const char* type) {
   return strcmp(type, YASOLR_DIMMER_ROBODYN_CYCLE_STEAL) == 0 ||
          strcmp(type, YASOLR_DIMMER_RANDOM_SSR_CYCLE_STEAL) == 0 ||
-         strcmp(type, YASOLR_DIMMER_TRIAC_CYCLE_STEAL) == 0 ||
-         strcmp(type, YASOLR_DIMMER_SYNC_SSR) == 0;
+                strcmp(type, YASOLR_DIMMER_TRIAC_CYCLE_STEAL) == 0 ||
+                strcmp(type, YASOLR_DIMMER_SYNC_SSR) == 0;
 }
 
 // these dimmers work with the Mycila::ThyristorDimmer implementation
@@ -114,7 +114,8 @@ bool yasolr_isZeroCrossDetectionRequired(const char* type) {
          strcmp(type, YASOLR_DIMMER_TRIAC) == 0 ||
          strcmp(type, YASOLR_DIMMER_ROBODYN_CYCLE_STEAL) == 0 ||
          strcmp(type, YASOLR_DIMMER_RANDOM_SSR_CYCLE_STEAL) == 0 ||
-         strcmp(type, YASOLR_DIMMER_TRIAC_CYCLE_STEAL) == 0;
+  strcmp(type, YASOLR_DIMMER_TRIAC_CYCLE_STEAL) == 0 ||
+  strcmp(type, YASOLR_DIMMER_SYNC_SSR) == 0;
 }
 
 static Mycila::Dimmer* createDimmer(uint8_t outputID, const char* keyType, const char* keyPin) {
@@ -180,6 +181,9 @@ static Mycila::Relay* createBypassRelay(const char* keyType, const char* keyPin)
 }
 
 static void ARDUINO_ISR_ATTR onZeroCross(int16_t delayUntilZero, void* arg) {
+#ifdef YASOLR_F1ATB_ESPNOW
+  Mycila::ThyristorDimmer::setZeroCrossReady(true);
+#endif
   Mycila::ThyristorDimmer::onZeroCross(delayUntilZero, arg);
   Mycila::CycleStealingDimmer::onZeroCross(delayUntilZero, arg);
 }
@@ -189,6 +193,9 @@ static void configure_zcd() {
       yasolr_isZeroCrossDetectionRequired(config.getString(KEY_OUTPUT2_DIMMER))) {
     if (pulseAnalyzer == nullptr) {
       ESP_LOGI(TAG, "Enable ZCD Pulse Analyzer");
+#ifdef YASOLR_F1ATB_ESPNOW
+      Mycila::ThyristorDimmer::setZeroCrossReady(false);
+#endif
       pulseAnalyzer = new Mycila::PulseAnalyzer();
       pulseAnalyzer->setZeroCrossEventShift(YASOLR_ZC_EVENT_SHIFT_US);
       pulseAnalyzer->onZeroCross(onZeroCross);
@@ -204,6 +211,9 @@ static void configure_zcd() {
   } else {
     if (pulseAnalyzer != nullptr) {
       ESP_LOGI(TAG, "Disable ZCD Pulse Analyzer");
+#ifdef YASOLR_F1ATB_ESPNOW
+      Mycila::ThyristorDimmer::setZeroCrossReady(false);
+#endif
       pulseAnalyzer->end();
       delete pulseAnalyzer;
       pulseAnalyzer = nullptr;
