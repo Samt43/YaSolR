@@ -35,7 +35,8 @@ sensor MAC `7C:D5:44:35:23:E0`. Channel 1 supplies grid measurements; channel 2
 is available under `f1atb.solar` in `/api/debug`. In access-point mode this build
 uses Wi-Fi channel 3; in station mode it follows the connected network. The
 sensor must use the same channel. MAC filtering is not authentication; the broadcast packets
-are unencrypted.
+are unencrypted. After 30 seconds without a valid reading, automatic diversion
+is stopped and relays 1 and 2 are switched off.
 
 The active-high onboard LED on GPIO 2 pulses for approximately 10 ms when a
 valid packet from the configured sensor is received. GPIO 2 is reserved for

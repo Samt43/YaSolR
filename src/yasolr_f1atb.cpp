@@ -10,16 +10,21 @@
 #include <algorithm>
 
 namespace {
+  constexpr uint32_t TIMEOUT_MS = 30000;
   constexpr uint8_t SENSOR_MAC[6] = {0x7c, 0xd5, 0x44, 0x35, 0x23, 0xe0};
   constexpr gpio_num_t LED_PIN = GPIO_NUM_2;
   constexpr uint32_t LED_PULSE_MS = 10;
 
   struct Received {
     F1ATB::Packet packet;
+    uint32_t receivedAt;
   };
 
   QueueHandle_t queue = nullptr;
   TaskHandle_t ledTask = nullptr;
+  uint32_t lastReceived = 0;
+  bool hasReading = false;
+  bool reportedMissing = false;
   void ledPulseTask(void*) {
     for (;;) {
       ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
@@ -73,6 +78,7 @@ namespace {
       return;
     if (ledTask)
       xTaskNotifyGive(ledTask);
+    reading.receivedAt = millis();
     xQueueOverwrite(queue, &reading);
   }
 
@@ -92,15 +98,33 @@ namespace {
   Mycila::Task receiverTask("F1ATB receiver", []() {
     const bool selected = grid.isUsing(Mycila::metric::Source::F1ATB_ESPNOW);
     Received reading;
-    if (queue && xQueueReceive(queue, &reading, 0) == pdTRUE && selected && reading.packet.voltage > 0) {
+    if (queue && xQueueReceive(queue, &reading, 0) == pdTRUE && selected &&
+        static_cast<uint32_t>(millis() - reading.receivedAt) < TIMEOUT_MS && reading.packet.voltage > 0) {
       grid.updateMetrics(metrics(reading.packet, 0));
       f1atbSolar.updateMetrics(metrics(reading.packet, 1));
+      lastReceived = reading.receivedAt;
+      hasReading = true;
+      reportedMissing = false;
       pidTask.requestEarlyRun();
     }
 
     if (!selected) {
+      hasReading = false;
+      reportedMissing = false;
       f1atbSolar.clearMetrics();
       return;
+    }
+    if (!hasReading || static_cast<uint32_t>(millis() - lastReceived) >= TIMEOUT_MS) {
+      grid.clearMetrics();
+      f1atbSolar.clearMetrics();
+      router.noDivert();
+      if (relay1) relay1->relay().off();
+      if (relay2) relay2->relay().off();
+      if (!reportedMissing) {
+        ESP_LOGW(TAG, "F1ATB sensor unavailable: automatic diversion and relays stopped");
+        reportedMissing = true;
+      }
+      hasReading = false;
     }
   });
 }
