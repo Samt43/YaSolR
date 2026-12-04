@@ -70,6 +70,10 @@
   const supportedConfig = {
     admin_pwd: ["Admin password", "password"],
     ap_mode_enable: ["Stay in AP Mode", "switch"],
+    bh_end: ["Boost Heat End Time (HH:mm)", "time"],
+    bh_sched_enable: ["Boost Heat Daily Schedule", "switch"],
+    bh_start: ["Boost Heat Start Time (HH:mm)", "time"],
+    boost_duration: ["Boost Heat Duration (hours, 1-24)", "boostDuration"],
     dbg_boot_enable: ["Enable Debug Logging during next Boot", "switch"],
     debug_enable: ["Enable Debug Logging", "switch"],
     disp_angle: ["Display Rotation", "select", "0,90,180,270"],
@@ -191,9 +195,56 @@
     zcd_enable: ["Enable Zero-Cross Detection", "switch"],
   };
 
+  const boostScheduleFields = {
+    bh_sched_enable: "enabled",
+    bh_start: "start",
+    bh_end: "end",
+  };
+
+  async function onBoostInputChange(input, key) {
+    const isSwitch = input.type === "checkbox";
+    const restore = () => {
+      if (isSwitch) input.checked = input.dataset.savedValue === "true";
+      else input.value = input.dataset.savedValue;
+    };
+
+    if (!input.reportValidity()) {
+      restore();
+      alert("Enter a valid Boost Heat setting.");
+      return;
+    }
+
+    const value = isSwitch ? String(input.checked) : input.value;
+    const formData = new FormData();
+    formData.append(boostScheduleFields[key] || key, value);
+    input.disabled = true;
+    try {
+      const response = await fetch(key === "boost_duration" ? "/api/config" : "/api/router/boost-heat/schedule", {
+        method: "POST",
+        body: formData,
+      });
+      if (!response.ok) throw new Error((await response.text()) || "Request failed");
+      if (key === "boost_duration") {
+        const status = await fetch("/api/router");
+        if (!status.ok) throw new Error("Unable to verify saved duration");
+        const router = await status.json();
+        if (router.boost_heat.duration_hours !== Number(value))
+          throw new Error("Duration was not saved");
+      }
+      input.dataset.savedValue = value;
+    } catch (error) {
+      restore();
+      alert("Unable to save Boost Heat setting: " + error.message);
+    } finally {
+      input.disabled = false;
+    }
+  }
+
   async function onInputChange(event) {
     console.log(event);
     const key = event.target.getAttribute("id");
+    if (key === "boost_duration" || Object.prototype.hasOwnProperty.call(boostScheduleFields, key))
+      return onBoostInputChange(event.target, key);
     const formData = new FormData();
     formData.append(key, event.target.type === "checkbox" ? event.target.checked : event.target.value);
     await fetch("/api/config", {
@@ -231,6 +282,9 @@
     },
     uint: function (cell, key, value, options) {
       addInputNumber(cell, key, value, 0, 999999);
+    },
+    boostDuration: function (cell, key, value, options) {
+      addInputNumber(cell, key, value, 1, 24);
     },
     percent: function (cell, key, value, options) {
       addInputNumber(cell, key, value, 0, 100);
@@ -391,6 +445,11 @@
                 supportedConfig[k][2],
                 timezones
               );
+              if (k === "boost_duration" || Object.prototype.hasOwnProperty.call(boostScheduleFields, k)) {
+                const input = row.cells[1].firstElementChild;
+                if (input.type !== "checkbox") input.required = true;
+                input.dataset.savedValue = input.type === "checkbox" ? String(input.checked) : input.value;
+              }
             } else {
               row.insertCell(1).innerHTML = config[k];
             }

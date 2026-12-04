@@ -249,6 +249,8 @@ curl -X GET http://<esp-ip>/api/router
 
 Boost Heat activates the configured output loads and standalone relays for the saved duration. The duration is configured with `boost_duration` (1–24 hours, default 4). It can run without grid/F1ATB measurements; an independent hardware over-temperature cutoff is required. Configured local temperature limits are enforced whenever readings are available; missing local temperature readings do not block Boost Heat. Outputs with a bypass relay can use it without zero-cross. A dimmer that requires zero-cross remains off if synchronization is unavailable, including when automatic control resumes; dimmer types that do not require zero-cross can still run. Normal router control endpoints return `409` while Boost Heat is active.
 
+The configuration page provides the duration, daily schedule switch, and start and end times. The dashboard retains the Boost Heat and schedule switches.
+
 ```bash
 # Start or stop Boost Heat
 curl -X POST -F "state=on" http://<esp-ip>/api/router/boost-heat
