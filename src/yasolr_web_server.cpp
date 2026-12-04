@@ -466,23 +466,33 @@ void rest_api() {
   // router relays
 
   webServer.on("/api/router/relay1", HTTP_POST, [](AsyncWebServerRequest* request) {
+    if (yasolr_is_boost_heat_controlling_outputs()) {
+      request->send(409);
+      return;
+    }
     if (relay1 && relay1->isEnabled() && request->hasParam("state", true)) {
       std::string state = request->getParam("state", true)->value().c_str();
-      if (state == YASOLR_ON)
+      if (state == YASOLR_ON) {
         relay1->trySwitchRelay(true);
-      else if (state == YASOLR_OFF)
+      } else if (state == YASOLR_OFF) {
         relay1->trySwitchRelay(false);
+      }
     }
     request->send(200);
   });
 
   webServer.on("/api/router/relay2", HTTP_POST, [](AsyncWebServerRequest* request) {
+    if (yasolr_is_boost_heat_controlling_outputs()) {
+      request->send(409);
+      return;
+    }
     if (relay2 && relay2->isEnabled() && request->hasParam("state", true)) {
       std::string state = request->getParam("state", true)->value().c_str();
-      if (state == YASOLR_ON)
+      if (state == YASOLR_ON) {
         relay2->trySwitchRelay(true);
-      else if (state == YASOLR_OFF)
+      } else if (state == YASOLR_OFF) {
         relay2->trySwitchRelay(false);
+      }
     }
     request->send(200);
   });
@@ -490,6 +500,10 @@ void rest_api() {
   // router dimmers
 
   webServer.on("/api/router/output1/dimmer", HTTP_POST, [](AsyncWebServerRequest* request) {
+    if (yasolr_is_boost_heat_controlling_outputs()) {
+      request->send(409);
+      return;
+    }
     if (request->hasParam("duty_cycle", true)) {
       output1.setDimmerDutyCycle(request->getParam("duty_cycle", true)->value().toFloat() / 100.0f);
       request->send(200);
@@ -499,6 +513,10 @@ void rest_api() {
   });
 
   webServer.on("/api/router/output2/dimmer", HTTP_POST, [](AsyncWebServerRequest* request) {
+    if (yasolr_is_boost_heat_controlling_outputs()) {
+      request->send(409);
+      return;
+    }
     if (request->hasParam("duty_cycle", true)) {
       output2.setDimmerDutyCycle(request->getParam("duty_cycle", true)->value().toFloat() / 100.0f);
       request->send(200);
@@ -510,12 +528,17 @@ void rest_api() {
   // router bypass
 
   webServer.on("/api/router/output1/bypass", HTTP_POST, [](AsyncWebServerRequest* request) {
+    if (yasolr_is_boost_heat_controlling_outputs()) {
+      request->send(409);
+      return;
+    }
     if (request->hasParam("state", true)) {
       std::string state = request->getParam("state", true)->value().c_str();
-      if (state == YASOLR_ON)
+      if (state == YASOLR_ON) {
         output1.setBypassOn();
-      else if (state == YASOLR_OFF)
+      } else if (state == YASOLR_OFF) {
         output1.setBypassOff();
+      }
       request->send(200);
     } else {
       request->send(400);
@@ -523,12 +546,67 @@ void rest_api() {
   });
 
   webServer.on("/api/router/output2/bypass", HTTP_POST, [](AsyncWebServerRequest* request) {
+    if (yasolr_is_boost_heat_controlling_outputs()) {
+      request->send(409);
+      return;
+    }
     if (request->hasParam("state", true)) {
       std::string state = request->getParam("state", true)->value().c_str();
-      if (state == YASOLR_ON)
+      if (state == YASOLR_ON) {
         output2.setBypassOn();
-      else if (state == YASOLR_OFF)
+      } else if (state == YASOLR_OFF) {
         output2.setBypassOff();
+      }
+      request->send(200);
+    } else {
+      request->send(400);
+    }
+  });
+
+  webServer.on("/api/router/boost-heat/schedule", HTTP_POST, [](AsyncWebServerRequest* request) {
+    const bool hasEnabled = request->hasParam("enabled", true);
+    const bool hasStart = request->hasParam("start", true);
+    const bool hasEnd = request->hasParam("end", true);
+    if (static_cast<int>(hasEnabled) + static_cast<int>(hasStart) + static_cast<int>(hasEnd) != 1) {
+      request->send(400, "text/plain", "Specify exactly one of enabled, start, or end");
+      return;
+    }
+
+    Mycila::config::Result result = Mycila::config::Status::ERR_INVALID_VALUE;
+    if (hasEnabled) {
+      const String value = request->getParam("enabled", true)->value();
+      if (value != YASOLR_TRUE && value != YASOLR_FALSE) {
+        request->send(400, "text/plain", "enabled must be true or false");
+        return;
+      }
+      result = config.set<bool>(KEY_BOOST_SCHEDULE_ENABLE, value == YASOLR_TRUE);
+    } else {
+      const char* key = hasStart ? KEY_BOOST_SCHEDULE_START : KEY_BOOST_SCHEDULE_END;
+      result = config.setString(key, request->getParam(hasStart ? "start" : "end", true)->value().c_str());
+    }
+
+    if (result)
+      request->send(200);
+    else if (result == Mycila::config::Status::ERR_INVALID_VALUE)
+      request->send(400, "text/plain", "Invalid schedule: use distinct HH:MM times");
+    else
+      request->send(500, "text/plain", "Failed to save Boost Heat schedule");
+  });
+
+  webServer.on("/api/router/boost-heat", HTTP_POST, [](AsyncWebServerRequest* request) {
+    if (!request->hasParam("state", true)) {
+      request->send(400);
+      return;
+    }
+
+    const std::string state = request->getParam("state", true)->value().c_str();
+    if (state == YASOLR_ON) {
+      if (yasolr_start_boost_heat())
+        request->send(200);
+      else
+        request->send(409, "text/plain", "Boost Heat unavailable");
+    } else if (state == YASOLR_OFF) {
+      yasolr_stop_boost_heat();
       request->send(200);
     } else {
       request->send(400);
@@ -540,6 +618,12 @@ void rest_api() {
     JsonObject root = response->getRoot();
 
     root["lights"] = lights.toString();
+    root["boost_heat"]["active"] = yasolr_is_boost_heat_active();
+    root["boost_heat"]["remaining_seconds"] = yasolr_boost_heat_remaining_seconds();
+    root["boost_heat"]["duration_hours"] = config.get<uint8_t>(KEY_BOOST_HEAT_DURATION);
+    root["boost_heat"]["schedule_enabled"] = config.get<bool>(KEY_BOOST_SCHEDULE_ENABLE);
+    root["boost_heat"]["schedule_start"] = config.getString(KEY_BOOST_SCHEDULE_START);
+    root["boost_heat"]["schedule_end"] = config.getString(KEY_BOOST_SCHEDULE_END);
     if (relay1)
       root["relay1"] = YASOLR_STATE(relay1->isOn());
     if (relay2)

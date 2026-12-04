@@ -7,11 +7,48 @@
   #include <esp_wifi.h>
 #endif
 
+#ifdef YASOLR_F1ATB_ESPNOW
+static Mycila::Task f1atbNetworkTask("F1ATB Network", []() {
+  static Mycila::ESPConnect::State previous = Mycila::ESPConnect::State::NETWORK_DISABLED;
+  static bool receiverReady = false;
+  static bool channelWarning = false;
+  const auto state = espConnect.getState();
+  if (state != previous) {
+    receiverReady = false;
+    channelWarning = false;
+    previous = state;
+  }
+
+  if (WiFi.getMode() == WIFI_OFF)
+    return;
+
+  uint8_t channel = 0;
+  wifi_second_chan_t secondary;
+  if (esp_wifi_get_channel(&channel, &secondary) != ESP_OK)
+    return;
+  if ((state == Mycila::ESPConnect::State::PORTAL_STARTED ||
+       state == Mycila::ESPConnect::State::AP_STARTED) &&
+      WiFi.status() != WL_CONNECTED && WiFi.scanComplete() != WIFI_SCAN_RUNNING && channel != 3) {
+    const esp_err_t result = esp_wifi_set_channel(3, WIFI_SECOND_CHAN_NONE);
+    if (result != ESP_OK) {
+      if (!channelWarning)
+        ESP_LOGW(TAG, "Unable to set F1ATB channel 3: %s; retrying", esp_err_to_name(result));
+      channelWarning = true;
+    } else {
+      channelWarning = false;
+      ESP_LOGI(TAG, "F1ATB radio set to channel 3");
+    }
+  } else if (state == Mycila::ESPConnect::State::NETWORK_CONNECTED && channel != 3 && !channelWarning) {
+    ESP_LOGW(TAG, "WiFi uses channel %u; F1ATB ESP-NOW requires channel 3", channel);
+    channelWarning = true;
+  }
+  if (!receiverReady)
+    receiverReady = yasolr_start_f1atb_receiver();
+});
+#endif
+
 static Mycila::Task networkStartTask("Network Start", Mycila::Task::Type::ONCE, []() {
   ESP_LOGI(TAG, "Enable Network Services");
-#ifdef YASOLR_F1ATB_ESPNOW
-  yasolr_start_f1atb_receiver();
-#endif
 
   // Web server
   ESP_LOGI(TAG, "Enable Web Server");
@@ -66,6 +103,13 @@ void yasolr_init_network() {
   espConnectConfig.ipConfig.gateway.fromString(config.getString(KEY_NET_GATEWAY));
   espConnectConfig.ipConfig.subnet.fromString(config.getString(KEY_NET_SUBNET));
   espConnectConfig.ipConfig.dns.fromString(config.getString(KEY_NET_DNS));
+#ifdef YASOLR_F1ATB_ESPNOW
+  WiFi.onEvent([](arduino_event_id_t) {
+    const esp_err_t result = esp_wifi_set_channel(3, WIFI_SECOND_CHAN_NONE);
+    if (result != ESP_OK)
+      ESP_LOGW(TAG, "Unable to set initial F1ATB channel 3: %s", esp_err_to_name(result));
+  }, ARDUINO_EVENT_WIFI_STA_START);
+#endif
   espConnect.setAutoRestart(true);
   espConnect.setBlocking(false);
   espConnect.begin(Mycila::AppInfo.defaultHostname.c_str(), config.getString(KEY_ADMIN_PASSWORD), espConnectConfig);
@@ -80,15 +124,6 @@ void yasolr_init_network() {
         ESP_LOGI(TAG, "Starting Access Point %s", espConnect.getAccessPointSSID().c_str());
         break;
       case Mycila::ESPConnect::State::AP_STARTED:
-#ifdef YASOLR_F1ATB_ESPNOW
-        {
-          const esp_err_t result = esp_wifi_set_channel(3, WIFI_SECOND_CHAN_NONE);
-          if (result != ESP_OK)
-            ESP_LOGE(TAG, "Failed to set F1ATB access point channel 3: %s", esp_err_to_name(result));
-          else
-            ESP_LOGI(TAG, "F1ATB access point set to channel 3");
-        }
-#endif
         ESP_LOGI(TAG, "Access Point %s started with IP address %s", espConnect.getWiFiSSID().c_str(), espConnect.getIPAddress().toString().c_str());
         networkStartTask.resume();
         break;
@@ -144,4 +179,8 @@ void yasolr_init_network() {
     networkStartTask.enableProfiling();
 
   coreTaskManager.addTask(networkStartTask);
+#ifdef YASOLR_F1ATB_ESPNOW
+  f1atbNetworkTask.setInterval(1000);
+  coreTaskManager.addTask(f1atbNetworkTask);
+#endif
 }

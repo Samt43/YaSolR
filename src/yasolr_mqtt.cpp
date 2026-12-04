@@ -167,9 +167,24 @@ static void subscribe() {
     const std::size_t start = topic.rfind("/", end - 1);
     const Mycila::config::Key* key = config.key(topic.substr(start + 1, end - start - 1).c_str());
     if (key != nullptr) {
+      const bool scheduleKey = strcmp(key->name, KEY_BOOST_SCHEDULE_START) == 0 ||
+                               strcmp(key->name, KEY_BOOST_SCHEDULE_END) == 0 ||
+                               strcmp(key->name, KEY_BOOST_SCHEDULE_ENABLE) == 0;
+      if (strcmp(key->name, KEY_BOOST_SCHEDULE_ENABLE) == 0 && payload != YASOLR_TRUE && payload != YASOLR_FALSE) {
+        ESP_LOGW(TAG, "Invalid Boost Heat schedule enable command");
+        mqttPublishConfigTask->resume();
+        return;
+      }
       std::optional<Mycila::config::Value> converted = Mycila::config::Value::fromString(std::string(payload).c_str(), key->defaultValue);
       if (converted.has_value()) {
-        config.set(key->name, std::move(converted.value()));
+        const auto result = config.set(key->name, std::move(converted.value()));
+        if (scheduleKey && !result) {
+          ESP_LOGW(TAG, "Rejected Boost Heat schedule setting %s", key->name);
+          mqttPublishConfigTask->resume();
+        }
+      } else if (scheduleKey) {
+        ESP_LOGW(TAG, "Invalid Boost Heat schedule setting %s", key->name);
+        mqttPublishConfigTask->resume();
       }
     }
   });
@@ -177,58 +192,79 @@ static void subscribe() {
   // relays
 
   mqtt->subscribe(baseTopic + "/router/relay1/set", [](const std::string& topic, const std::string_view& payload) {
-    if (relay1 && relay1->isEnabled()) {
+    if (!yasolr_is_boost_heat_controlling_outputs() && relay1 && relay1->isEnabled()) {
       const std::string_view state = payload.substr(0, payload.find("="));
       if (state.empty())
         return;
-      if (state == YASOLR_ON)
+      if (state == YASOLR_ON) {
         relay1->trySwitchRelay(true);
-      else if (state == YASOLR_OFF)
+      } else if (state == YASOLR_OFF) {
         relay1->trySwitchRelay(false);
+      }
     }
   });
 
   mqtt->subscribe(baseTopic + "/router/relay2/set", [](const std::string& topic, const std::string_view& payload) {
-    if (relay2 && relay2->isEnabled()) {
+    if (!yasolr_is_boost_heat_controlling_outputs() && relay2 && relay2->isEnabled()) {
       const std::string_view state = payload.substr(0, payload.find("="));
       if (state.empty())
         return;
 
-      if (state == YASOLR_ON)
+      if (state == YASOLR_ON) {
         relay2->trySwitchRelay(true);
-      else if (state == YASOLR_OFF)
+      } else if (state == YASOLR_OFF) {
         relay2->trySwitchRelay(false);
+      }
     }
+  });
+
+  mqtt->subscribe(baseTopic + "/router/boost_heat/set", [](const std::string& topic, const std::string_view& payload) {
+    const std::string_view state = payload.substr(0, payload.find("="));
+    if (state == YASOLR_ON) {
+      if (!yasolr_start_boost_heat())
+        ESP_LOGW(TAG, "Boost Heat start rejected from MQTT command");
+    } else if (state == YASOLR_OFF) {
+      yasolr_stop_boost_heat();
+    } else {
+      ESP_LOGW(TAG, "Ignoring invalid Boost Heat MQTT command");
+      return;
+    }
+
+    const std::string stateTopic = std::string(config.getString(KEY_MQTT_TOPIC)) + "/router/boost_heat";
+    if (!mqtt->publish(stateTopic.c_str(), YASOLR_STATE(yasolr_is_boost_heat_active()), true))
+      ESP_LOGW(TAG, "Failed to publish Boost Heat MQTT state");
   });
 
   // router
 
   mqtt->subscribe(baseTopic + "/router/output1/duty_cycle/set", [](const std::string& topic, const std::string_view& payload) {
     float duty;
-    if (std::from_chars(payload.begin(), payload.end(), duty).ec == std::errc{}) {
+    if (!yasolr_is_boost_heat_controlling_outputs() && std::from_chars(payload.begin(), payload.end(), duty).ec == std::errc{}) {
       output1.setDimmerDutyCycle(duty / 100.0f);
     }
   });
 
   mqtt->subscribe(baseTopic + "/router/output2/duty_cycle/set", [](const std::string& topic, const std::string_view& payload) {
     float duty;
-    if (std::from_chars(payload.begin(), payload.end(), duty).ec == std::errc{}) {
+    if (!yasolr_is_boost_heat_controlling_outputs() && std::from_chars(payload.begin(), payload.end(), duty).ec == std::errc{}) {
       output2.setDimmerDutyCycle(duty / 100.0f);
     }
   });
 
   mqtt->subscribe(baseTopic + "/router/output1/bypass/set", [](const std::string& topic, const std::string_view& payload) {
-    if (payload == YASOLR_ON)
+    if (!yasolr_is_boost_heat_controlling_outputs() && payload == YASOLR_ON) {
       output1.setBypassOn();
-    else if (payload == YASOLR_OFF)
+    } else if (!yasolr_is_boost_heat_controlling_outputs() && payload == YASOLR_OFF) {
       output1.setBypassOff();
+    }
   });
 
   mqtt->subscribe(baseTopic + "/router/output2/bypass/set", [](const std::string& topic, const std::string_view& payload) {
-    if (payload == YASOLR_ON)
+    if (!yasolr_is_boost_heat_controlling_outputs() && payload == YASOLR_ON) {
       output2.setBypassOn();
-    else if (payload == YASOLR_OFF)
+    } else if (!yasolr_is_boost_heat_controlling_outputs() && payload == YASOLR_OFF) {
       output2.setBypassOff();
+    }
   });
 
   // device
@@ -398,6 +434,8 @@ static void publishData() {
 
     mqtt->publish((baseTopic + "/router/relay1").c_str(), relay1 ? YASOLR_STATE(relay1->isOn()) : YASOLR_OFF);
     mqtt->publish((baseTopic + "/router/relay2").c_str(), relay2 ? YASOLR_STATE(relay2->isOn()) : YASOLR_OFF);
+    mqtt->publish((baseTopic + "/router/boost_heat").c_str(), YASOLR_STATE(yasolr_is_boost_heat_active()), true);
+    mqtt->publish((baseTopic + "/router/boost_heat/remaining_seconds").c_str(), std::to_string(yasolr_boost_heat_remaining_seconds()), true);
 
     mqtt->publish((baseTopic + "/router/status").c_str(), lights.toString());
 
@@ -507,6 +545,10 @@ static void haDiscovery() {
   haDiscovery->publish<Mycila::HA::Text>("output2_temperature_stop", "Output 2 Temperature Stop", "~/config/" KEY_OUTPUT2_TEMPERATURE_STOP "/set", "~/config/" KEY_OUTPUT2_TEMPERATURE_STOP, "^\\d{1,3}$", "mdi:thermometer-alert", Mycila::HA::Category::CONFIG);
   haDiscovery->publish<Mycila::HA::Text>("output2_time_start", "Output 2 Time Start", "~/config/" KEY_OUTPUT2_TIME_START "/set", "~/config/" KEY_OUTPUT2_TIME_START, "^\\d?\\d:\\d\\d$", "mdi:clock-time-ten", Mycila::HA::Category::CONFIG);
   haDiscovery->publish<Mycila::HA::Text>("output2_time_stop", "Output 2 Time Stop", "~/config/" KEY_OUTPUT2_TIME_STOP "/set", "~/config/" KEY_OUTPUT2_TIME_STOP, "^\\d?\\d:\\d\\d$", "mdi:clock-time-six", Mycila::HA::Category::CONFIG);
+  haDiscovery->publish<Mycila::HA::Number>("boost_heat_duration", "Boost Heat Duration (hours)", "~/config/" KEY_BOOST_HEAT_DURATION "/set", "~/config/" KEY_BOOST_HEAT_DURATION, Mycila::HA::NumberMode::SLIDER, 1, 24, 1, "mdi:timer-outline", Mycila::HA::Category::CONFIG);
+  haDiscovery->publish<Mycila::HA::Switch>("boost_schedule", "Boost Heat Daily Schedule", "~/config/" KEY_BOOST_SCHEDULE_ENABLE "/set", "~/config/" KEY_BOOST_SCHEDULE_ENABLE, YASOLR_TRUE, YASOLR_FALSE, "mdi:calendar-clock", Mycila::HA::Category::CONFIG);
+  haDiscovery->publish<Mycila::HA::Text>("boost_schedule_start", "Boost Heat Start Time", "~/config/" KEY_BOOST_SCHEDULE_START "/set", "~/config/" KEY_BOOST_SCHEDULE_START, "^([01][0-9]|2[0-3]):[0-5][0-9]$", "mdi:clock-start", Mycila::HA::Category::CONFIG);
+  haDiscovery->publish<Mycila::HA::Text>("boost_schedule_end", "Boost Heat End Time", "~/config/" KEY_BOOST_SCHEDULE_END "/set", "~/config/" KEY_BOOST_SCHEDULE_END, "^([01][0-9]|2[0-3]):[0-5][0-9]$", "mdi:clock-end", Mycila::HA::Category::CONFIG);
   yield();
 
   // SENSORS
@@ -526,6 +568,8 @@ static void haDiscovery() {
   haDiscovery->publish<Mycila::HA::Gauge>("router_power_factor", "Router Power Factor", "~/router/power_factor", "power_factor");
   haDiscovery->publish<Mycila::HA::Gauge>("router_temperature", "Router Temperature", "~/router/temperature", "temperature", "mdi:thermometer", "°C");
   haDiscovery->publish<Mycila::HA::Value>("router_status", "Router Status", "~/router/status", nullptr, "mdi:cards-heart");
+  haDiscovery->publish<Mycila::HA::Switch>("boost_heat", "Boost Heat", "~/router/boost_heat/set", "~/router/boost_heat", YASOLR_ON, YASOLR_OFF, "mdi:heat-wave");
+  haDiscovery->publish<Mycila::HA::Gauge>("boost_heat_remaining", "Boost Heat Remaining", "~/router/boost_heat/remaining_seconds", "duration", "mdi:timer-sand", "s");
   yield();
 
   haDiscovery->publish<Mycila::HA::Outlet>("relay1", "Relay 1", "~/router/relay1/set", "~/router/relay1", YASOLR_ON, YASOLR_OFF);

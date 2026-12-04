@@ -3,6 +3,7 @@
  * Copyright (C) Mathieu Carbou
  */
 #include <yasolr.h>
+#include <yasolr_boost_schedule.h>
 
 #include <functional>
 #include <queue>
@@ -39,6 +40,25 @@ static void init_config() {
   config.configure(KEY_ENABLE_OUTPUT2_AUTO_DIMMER, false);
   config.configure(KEY_ENABLE_OUTPUT2_DS18, false);
   config.configure(KEY_ENABLE_SYSTEM_DS18, false);
+  config.configure(KEY_BOOST_HEAT_DURATION, static_cast<uint8_t>(4), [](const char*, const Mycila::config::Value& value) {
+    const uint8_t hours = value.as<uint8_t>();
+    return hours >= 1 && hours <= 24;
+  });
+  config.configure(KEY_BOOST_SCHEDULE_ENABLE, false);
+  config.configure(KEY_BOOST_SCHEDULE_START, "22:00", [](const char*, const Mycila::config::Value& value) {
+    const int minutes = YaSolR::boostScheduleMinutes(value.as<const char*>());
+    const bool valid = minutes >= 0 && minutes != YaSolR::boostScheduleMinutes(config.getString(KEY_BOOST_SCHEDULE_END));
+    if (!valid)
+      ESP_LOGW(TAG, "Boost Heat schedule start must be a valid HH:MM different from the end");
+    return valid;
+  });
+  config.configure(KEY_BOOST_SCHEDULE_END, "02:00", [](const char*, const Mycila::config::Value& value) {
+    const int minutes = YaSolR::boostScheduleMinutes(value.as<const char*>());
+    const bool valid = minutes >= 0 && minutes != YaSolR::boostScheduleMinutes(config.getString(KEY_BOOST_SCHEDULE_START));
+    if (!valid)
+      ESP_LOGW(TAG, "Boost Heat schedule end must be a valid HH:MM different from the start");
+    return valid;
+  });
   config.configure(KEY_FRONIUS_MODBUS_PORT, static_cast<uint16_t>(502));
   config.configure(KEY_FRONIUS_MODBUS_SERVER);
   config.configure(KEY_GRID_FREQUENCY, static_cast<uint8_t>(0));

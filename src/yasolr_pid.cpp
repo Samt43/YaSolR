@@ -8,7 +8,7 @@
 Mycila::PID pidController;
 
 Mycila::Task pidTask("PID", []() {
-  if (router.isCalibrationRunning())
+  if (router.isCalibrationRunning() || yasolr_is_boost_heat_controlling_outputs())
     return;
 
   std::optional<float> voltage = grid.getVoltage();

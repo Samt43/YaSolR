@@ -3,6 +3,7 @@
  * Copyright (C) Mathieu Carbou
  */
 #include <yasolr_dashboard.h>
+#include <yasolr_boost_schedule.h>
 
 #include <algorithm>
 #include <string>
@@ -146,6 +147,15 @@ static dash::FeedbackListCard<const char*> _warnings2(dashboard, YASOLR_LBL_162)
 static dash::SeparatorCard<const char*> _overviewSep1(dashboard, YASOLR_LBL_039);
 static dash::FeedbackCard _output1State(dashboard, YASOLR_LBL_046);
 static dash::FeedbackCard _output2State(dashboard, YASOLR_LBL_070);
+static dash::ToggleButtonCard _boostHeat(dashboard, YASOLR_LBL_205);
+static dash::FeedbackCard _boostHeatStatus(dashboard, YASOLR_LBL_208);
+static dash::SliderCard<uint8_t> _boostHeatDuration(dashboard, YASOLR_LBL_206, 1, 24, 1, "h");
+static dash::ToggleButtonCard _boostScheduleEnabled(dashboard, YASOLR_LBL_209);
+static dash::SliderCard<uint8_t> _boostStartHour(dashboard, YASOLR_LBL_210, 0, 23, 1, "h");
+static dash::SliderCard<uint8_t> _boostStartMinute(dashboard, YASOLR_LBL_211, 0, 59, 1, "min");
+static dash::SliderCard<uint8_t> _boostEndHour(dashboard, YASOLR_LBL_212, 0, 23, 1, "h");
+static dash::SliderCard<uint8_t> _boostEndMinute(dashboard, YASOLR_LBL_213, 0, 59, 1, "min");
+static bool _boostHeatStartFailed = false;
 static dash::FeedbackToggleButtonCard _relay1Switch(dashboard, YASOLR_LBL_074);
 static dash::FeedbackToggleButtonCard _relay2Switch(dashboard, YASOLR_LBL_077);
 
@@ -460,7 +470,7 @@ static dash::LinkCard<const char*> _startupLogs(dashboard, YASOLR_LBL_184);
 #endif
 
 static void _calibrate(size_t outputIndex) {
-  if (!router.isCalibrationRunning()) {
+  if (!router.isCalibrationRunning() && !yasolr_is_boost_heat_controlling_outputs()) {
     config.set<bool>(KEY_ENABLE_OUTPUT1_AUTO_BYPASS, false, false);
     config.set<bool>(KEY_ENABLE_OUTPUT1_AUTO_DIMMER, false, false);
     config.set<uint8_t>(KEY_OUTPUT1_DIMMER_LIMIT, static_cast<uint8_t>(100), false);
@@ -495,8 +505,19 @@ void YaSolR::Website::begin() {
 
   // home
 
+  _boostHeat.onChange([](bool value) {
+    if (value) {
+      _boostHeatStartFailed = !yasolr_start_boost_heat();
+    } else {
+      yasolr_stop_boost_heat();
+      _boostHeatStartFailed = false;
+    }
+    dashboardUpdateTask.requestEarlyRun();
+    dashboard.refresh(_boostHeat);
+  });
+
   _relay1Switch.onChange([](bool value) {
-    if (relay1) {
+    if (relay1 && !yasolr_is_boost_heat_controlling_outputs()) {
       relay1->trySwitchRelay(value);
       _relay1Switch.setValue(relay1->isOn());
       dashboard.refresh(_relay1Switch);
@@ -505,7 +526,7 @@ void YaSolR::Website::begin() {
   });
 
   _relay2Switch.onChange([](bool value) {
-    if (relay2) {
+    if (relay2 && !yasolr_is_boost_heat_controlling_outputs()) {
       relay2->trySwitchRelay(value);
       _relay2Switch.setValue(relay2->isOn());
       dashboard.refresh(_relay2Switch);
@@ -659,6 +680,12 @@ void YaSolR::Website::begin() {
 
   // tab: system
 
+  _boostHeatDuration.setTab(_systemTab);
+  _boostScheduleEnabled.setTab(_systemTab);
+  _boostStartHour.setTab(_systemTab);
+  _boostStartMinute.setTab(_systemTab);
+  _boostEndHour.setTab(_systemTab);
+  _boostEndMinute.setTab(_systemTab);
   _configBackup.setTab(_systemTab);
   _configRestore.setTab(_systemTab);
   _restart.setTab(_systemTab);
@@ -667,6 +694,26 @@ void YaSolR::Website::begin() {
   _energyReset.setTab(_systemTab);
   _safebootUpload.setTab(_systemTab);
   _safebootUploadStatus.setTab(_systemTab);
+  _sliderConfig(_boostHeatDuration, KEY_BOOST_HEAT_DURATION);
+  _boolConfig(_boostScheduleEnabled, KEY_BOOST_SCHEDULE_ENABLE);
+  auto scheduleSlider = [](dash::SliderCard<uint8_t>& card, const char* key, bool hour) {
+    card.onChange([&card, key, hour](uint8_t value) {
+      const int current = YaSolR::boostScheduleMinutes(config.getString(key));
+      if (current >= 0) {
+        char time[6];
+        snprintf(time, sizeof(time), "%02d:%02d", hour ? value : current / 60, hour ? current % 60 : value);
+        config.setString(key, time);
+      }
+      const int saved = YaSolR::boostScheduleMinutes(config.getString(key));
+      if (saved >= 0)
+        card.setValue(static_cast<uint8_t>(hour ? saved / 60 : saved % 60));
+      dashboard.refresh(card);
+    });
+  };
+  scheduleSlider(_boostStartHour, KEY_BOOST_SCHEDULE_START, true);
+  scheduleSlider(_boostStartMinute, KEY_BOOST_SCHEDULE_START, false);
+  scheduleSlider(_boostEndHour, KEY_BOOST_SCHEDULE_END, true);
+  scheduleSlider(_boostEndMinute, KEY_BOOST_SCHEDULE_END, false);
 
   _restart.onPush([]() {
     restartTask.resume();
@@ -1301,6 +1348,18 @@ void YaSolR::Website::initCards() {
 
   _configBackup.setValue("/api/config/backup");
   _configRestore.setValue("/api/config/restore");
+  _boostHeatDuration.setValue(config.get<uint8_t>(KEY_BOOST_HEAT_DURATION));
+  _boostScheduleEnabled.setValue(config.get<bool>(KEY_BOOST_SCHEDULE_ENABLE));
+  const int boostStart = YaSolR::boostScheduleMinutes(config.getString(KEY_BOOST_SCHEDULE_START));
+  const int boostEnd = YaSolR::boostScheduleMinutes(config.getString(KEY_BOOST_SCHEDULE_END));
+  if (boostStart >= 0) {
+    _boostStartHour.setValue(boostStart / 60);
+    _boostStartMinute.setValue(boostStart % 60);
+  }
+  if (boostEnd >= 0) {
+    _boostEndHour.setValue(boostEnd / 60);
+    _boostEndMinute.setValue(boostEnd % 60);
+  }
   _safebootUpload.setValue("/api/safeboot/upload");
   _energyReset.setDisplay(grid.isUsing(Mycila::metric::Kind::JSY_SERIAL1) || grid.isUsing(Mycila::metric::Kind::JSY_SERIAL2) || pzem1Enabled || pzem2Enabled);
   _safebootUpload.setDisplay(true);
@@ -1581,6 +1640,16 @@ void YaSolR::Website::updateCards() {
 #endif
 
   // home
+
+  const bool boostHeatActive = yasolr_is_boost_heat_active();
+  _boostHeat.setValue(boostHeatActive);
+  if (boostHeatActive) {
+    _boostHeatStatus.setFeedback(Mycila::Time::toDHHMMSS(yasolr_boost_heat_remaining_seconds()).c_str(), dash::Status::WARNING);
+  } else if (_boostHeatStartFailed) {
+    _boostHeatStatus.setFeedback(YASOLR_LBL_207, dash::Status::DANGER);
+  } else {
+    _boostHeatStatus.setFeedback("", dash::Status::INFO);
+  }
 
   switch (output1.getState()) {
     case Mycila::Router::Output::State::UNUSED:

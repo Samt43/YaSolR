@@ -3,8 +3,11 @@
  * Copyright (C) Mathieu Carbou
  */
 #include <yasolr.h>
+#include <yasolr_boost_schedule.h>
 #include <yasolr_dashboard.h>
 
+#include <nvs.h>
+#include <freertos/semphr.h>
 #include <string>
 
 Mycila::Router router;
@@ -22,18 +25,287 @@ static Mycila::Dimmer* dimmer2 = nullptr;
 static Mycila::Relay* bypassRelay1 = nullptr;
 static Mycila::Relay* bypassRelay2 = nullptr;
 
+struct BoostHeatState {
+  bool active = false;
+  bool applied = false;
+  bool protectAutoStop1 = false;
+  bool protectAutoStop2 = false;
+  bool scheduled = false;
+  uint32_t scheduleWindow = 0;
+  uint32_t startedAt = 0;
+  uint32_t durationMs = 0;
+};
+
+static BoostHeatState boostHeatState;
+static portMUX_TYPE boostHeatMux = portMUX_INITIALIZER_UNLOCKED;
+static nvs_handle_t boostScheduleStorage = 0;
+static SemaphoreHandle_t boostSchedulePersistenceMutex = nullptr;
+static uint32_t boostScheduleCancelledWindow = 0;
+static uint32_t boostScheduleRejectedWindow = 0;
+static constexpr uint32_t BOOST_SCHEDULE_CANCEL_PENDING = UINT32_MAX;
+
+static YaSolR::BoostScheduleWindow currentBoostScheduleWindow(time_t now) {
+  if (!config.get<bool>(KEY_BOOST_SCHEDULE_ENABLE))
+    return {};
+  return YaSolR::boostScheduleWindow(now, config.getString(KEY_BOOST_SCHEDULE_START), config.getString(KEY_BOOST_SCHEDULE_END));
+}
+
+static YaSolR::BoostScheduleWindow currentBoostScheduleWindow() {
+  return currentBoostScheduleWindow(Mycila::Time::getUnixTime());
+}
+
+static void persistBoostScheduleCancellation(uint32_t cancelled) {
+  if (!boostScheduleStorage)
+    return;
+  esp_err_t result = nvs_set_u32(boostScheduleStorage, "cancel_day", cancelled);
+  if (result == ESP_OK)
+    result = nvs_commit(boostScheduleStorage);
+  if (result != ESP_OK)
+    ESP_LOGE(TAG, "Failed to persist Boost Heat schedule cancellation: %s", esp_err_to_name(result));
+}
+
+static void stopBoostHeat(bool suppressSchedule) {
+  const bool enabled = suppressSchedule && config.get<bool>(KEY_BOOST_SCHEDULE_ENABLE);
+  const time_t now = enabled ? Mycila::Time::getUnixTime() : 0;
+  const YaSolR::BoostScheduleWindow window = enabled ? currentBoostScheduleWindow(now) : YaSolR::BoostScheduleWindow{};
+  if (boostSchedulePersistenceMutex)
+    xSemaphoreTake(boostSchedulePersistenceMutex, portMAX_DELAY);
+  portENTER_CRITICAL(&boostHeatMux);
+  uint32_t cancelled = window.id;
+  if (!cancelled && enabled && boostHeatState.active && boostHeatState.scheduled)
+    cancelled = boostHeatState.scheduleWindow;
+  if (!cancelled && enabled && !now)
+    cancelled = BOOST_SCHEDULE_CANCEL_PENDING;
+  if (cancelled)
+    boostScheduleCancelledWindow = cancelled;
+  boostHeatState.active = false;
+  portEXIT_CRITICAL(&boostHeatMux);
+
+  if (cancelled)
+    persistBoostScheduleCancellation(cancelled);
+  if (boostSchedulePersistenceMutex)
+    xSemaphoreGive(boostSchedulePersistenceMutex);
+}
+
+static BoostHeatState getBoostHeatState() {
+  portENTER_CRITICAL(&boostHeatMux);
+  const BoostHeatState state = boostHeatState;
+  portEXIT_CRITICAL(&boostHeatMux);
+  return state;
+}
+
+static void setBoostHeatApplied(bool applied) {
+  portENTER_CRITICAL(&boostHeatMux);
+  boostHeatState.applied = applied;
+  portEXIT_CRITICAL(&boostHeatMux);
+}
+
+static bool boostHeatOutputTemperatureReady(const Mycila::Router::Output& output, bool protectAutoStop) {
+  const auto& temperature = output.temperature();
+  if (!temperature.isPresent())
+    return true;
+
+  const float currentTemperature = temperature.get();
+  if (output.config.dimmerTempLimit > 0 && currentTemperature >= output.config.dimmerTempLimit)
+    return false;
+  return !protectAutoStop || output.config.autoStopTemperature <= 0 ||
+         currentTemperature < output.config.autoStopTemperature;
+}
+
+static bool boostHeatOutputReady(const Mycila::Router::Output& output, const char* dimmerType) {
+  return output.isBypassRelayEnabled() ||
+         (output.isDimmerEnabled() && (!yasolr_isZeroCrossDetectionRequired(dimmerType) || output.isDimmerOnline()));
+}
+
+static void applyAutoBypassSafely(Mycila::Router::Output& output, const char* dimmerType) {
+  const bool dimmerPathUnavailable = !output.isBypassRelayEnabled() &&
+                                    (!output.isDimmerEnabled() ||
+                                     (yasolr_isZeroCrossDetectionRequired(dimmerType) && !output.isDimmerOnline()));
+  if (!dimmerPathUnavailable) {
+    output.applyAutoBypass();
+    return;
+  }
+
+  const bool autoBypass = output.config.autoBypass;
+  output.config.autoBypass = false;
+  output.applyAutoBypass();
+  output.config.autoBypass = autoBypass;
+}
+
+static bool boostHeatReady(const BoostHeatState& state) {
+  if (router.isCalibrationRunning())
+    return false;
+
+  const bool output1Ready = boostHeatOutputReady(output1, config.getString(KEY_OUTPUT1_DIMMER));
+  const bool output2Ready = boostHeatOutputReady(output2, config.getString(KEY_OUTPUT2_DIMMER));
+  if (output1Ready && !boostHeatOutputTemperatureReady(output1, state.protectAutoStop1))
+    return false;
+  if (output2Ready && !boostHeatOutputTemperatureReady(output2, state.protectAutoStop2))
+    return false;
+
+  const bool relay1Ready = relay1 && relay1->isEnabled();
+  const bool relay2Ready = relay2 && relay2->isEnabled();
+  return output1Ready || output2Ready || relay1Ready || relay2Ready;
+}
+
+static bool startBoostHeat(bool scheduled, uint32_t windowId) {
+  const BoostHeatState currentState = getBoostHeatState();
+  if (currentState.active)
+    return !scheduled;
+  if (currentState.applied)
+    return false;
+
+  BoostHeatState state;
+  state.protectAutoStop1 = output1.config.autoBypass;
+  state.protectAutoStop2 = output2.config.autoBypass;
+  state.scheduled = scheduled;
+  state.scheduleWindow = windowId;
+  if (!boostHeatReady(state))
+    return false;
+
+  state.startedAt = millis();
+  state.durationMs = static_cast<uint32_t>(config.get<uint8_t>(KEY_BOOST_HEAT_DURATION)) * 60UL * 60UL * 1000UL;
+  state.active = true;
+  bool started = false;
+  portENTER_CRITICAL(&boostHeatMux);
+  if (!boostHeatState.active && !boostHeatState.applied &&
+      (!scheduled || boostScheduleCancelledWindow != windowId)) {
+    boostHeatState = state;
+    started = true;
+  }
+  portEXIT_CRITICAL(&boostHeatMux);
+  return started;
+}
+
+static void updateBoostHeatSchedule() {
+  const time_t now = config.get<bool>(KEY_BOOST_SCHEDULE_ENABLE) ? Mycila::Time::getUnixTime() : 0;
+  const YaSolR::BoostScheduleWindow window = currentBoostScheduleWindow(now);
+  bool resolvedPending = false;
+  if (boostSchedulePersistenceMutex)
+    xSemaphoreTake(boostSchedulePersistenceMutex, portMAX_DELAY);
+  portENTER_CRITICAL(&boostHeatMux);
+  if (now && boostScheduleCancelledWindow == BOOST_SCHEDULE_CANCEL_PENDING) {
+    boostScheduleCancelledWindow = window.id;
+    resolvedPending = true;
+  }
+  portEXIT_CRITICAL(&boostHeatMux);
+  if (resolvedPending)
+    persistBoostScheduleCancellation(window.id);
+  if (boostSchedulePersistenceMutex)
+    xSemaphoreGive(boostSchedulePersistenceMutex);
+  const BoostHeatState state = getBoostHeatState();
+  if (state.active && state.scheduled && window.id != state.scheduleWindow) {
+    ESP_LOGI(TAG, "Boost Heat schedule ended or local time is unavailable");
+    stopBoostHeat(!window.id && config.get<bool>(KEY_BOOST_SCHEDULE_ENABLE));
+    return;
+  }
+  if (!window.id || state.active || state.applied || !boostScheduleStorage)
+    return;
+
+  portENTER_CRITICAL(&boostHeatMux);
+  const bool cancelled = boostScheduleCancelledWindow == window.id;
+  portEXIT_CRITICAL(&boostHeatMux);
+  if (!cancelled && boostScheduleRejectedWindow != window.id) {
+    if (startBoostHeat(true, window.id)) {
+      ESP_LOGI(TAG, "Scheduled Boost Heat started");
+    } else if (!yasolr_is_boost_heat_controlling_outputs()) {
+      boostScheduleRejectedWindow = window.id;
+      ESP_LOGW(TAG, "Scheduled Boost Heat start rejected; it will not retry in this window");
+    }
+  }
+}
+
+static void applyBoostHeat() {
+  output1.config.autoDimmer = false;
+  output1.config.autoBypass = false;
+  if (boostHeatOutputReady(output1, config.getString(KEY_OUTPUT1_DIMMER))) {
+    output1.setBypassOn();
+    output1.applyAutoBypass();
+  } else {
+    output1.setBypassOff();
+    output1.applyAutoBypass();
+  }
+
+  output2.config.autoDimmer = false;
+  output2.config.autoBypass = false;
+  if (boostHeatOutputReady(output2, config.getString(KEY_OUTPUT2_DIMMER))) {
+    output2.setBypassOn();
+    output2.applyAutoBypass();
+  } else {
+    output2.setBypassOff();
+    output2.applyAutoBypass();
+  }
+
+  if (relay1 && relay1->isEnabled())
+    relay1->trySwitchRelay(true);
+  if (relay2 && relay2->isEnabled())
+    relay2->trySwitchRelay(true);
+}
+
+static void releaseBoostHeat() {
+  output1.config.autoDimmer = false;
+  output1.config.autoBypass = false;
+  output1.setBypassOff();
+  output1.config.autoDimmer = config.get<bool>(KEY_ENABLE_OUTPUT1_AUTO_DIMMER);
+  output1.config.autoBypass = config.get<bool>(KEY_ENABLE_OUTPUT1_AUTO_BYPASS);
+  applyAutoBypassSafely(output1, config.getString(KEY_OUTPUT1_DIMMER));
+
+  output2.config.autoDimmer = false;
+  output2.config.autoBypass = false;
+  output2.setBypassOff();
+  output2.config.autoDimmer = config.get<bool>(KEY_ENABLE_OUTPUT2_AUTO_DIMMER);
+  output2.config.autoBypass = config.get<bool>(KEY_ENABLE_OUTPUT2_AUTO_BYPASS);
+  applyAutoBypassSafely(output2, config.getString(KEY_OUTPUT2_DIMMER));
+
+  if (relay1 && !relay1->isAutoRelayEnabled())
+    relay1->trySwitchRelay(false);
+  if (relay2 && !relay2->isAutoRelayEnabled())
+    relay2->trySwitchRelay(false);
+}
+
 // tasks
 
 static Mycila::Task calibrationTask("Calibration", []() { router.continueCalibration(); });
 
 static Mycila::Task routerTask("Router", []() {
+  updateBoostHeatSchedule();
+  BoostHeatState state = getBoostHeatState();
+  if (state.active) {
+    if (router.isCalibrationRunning()) {
+      ESP_LOGW(TAG, "Boost Heat stopped because router calibration started");
+      stopBoostHeat(true);
+    } else if (!state.scheduled && static_cast<uint32_t>(millis() - state.startedAt) >= state.durationMs) {
+      ESP_LOGI(TAG, "Boost Heat duration elapsed");
+      stopBoostHeat(false);
+    } else if (!boostHeatReady(state)) {
+      ESP_LOGW(TAG, "Boost Heat stopped because no safe output path is available or a local temperature limit was reached");
+      stopBoostHeat(true);
+    } else {
+      setBoostHeatApplied(true);
+      if (getBoostHeatState().active) {
+        applyBoostHeat();
+        if (getBoostHeatState().active)
+          return;
+      }
+    }
+  }
+
+  state = getBoostHeatState();
+  if (state.applied) {
+    releaseBoostHeat();
+    setBoostHeatApplied(false);
+  }
+
+  if (router.isCalibrationRunning())
+    return;
+
   output1.applyBypassTimeout();
   output1.applyTemperatureLimit();
-  output1.applyAutoBypass();
+  applyAutoBypassSafely(output1, config.getString(KEY_OUTPUT1_DIMMER));
 
   output2.applyBypassTimeout();
   output2.applyTemperatureLimit();
-  output2.applyAutoBypass();
+  applyAutoBypassSafely(output2, config.getString(KEY_OUTPUT2_DIMMER));
 });
 
 static Mycila::Task frequencyMonitorTask("Frequency", []() {
@@ -85,6 +357,37 @@ static Mycila::Task frequencyMonitorTask("Frequency", []() {
 });
 
 // functions
+
+bool yasolr_start_boost_heat() {
+  return startBoostHeat(false, 0);
+}
+
+void yasolr_stop_boost_heat() {
+  stopBoostHeat(true);
+}
+
+bool yasolr_is_boost_heat_active() {
+  return getBoostHeatState().active;
+}
+
+bool yasolr_is_boost_heat_controlling_outputs() {
+  const BoostHeatState state = getBoostHeatState();
+  return state.active || state.applied;
+}
+
+uint32_t yasolr_boost_heat_remaining_seconds() {
+  const BoostHeatState state = getBoostHeatState();
+  if (!state.active)
+    return 0;
+  if (state.scheduled) {
+    const YaSolR::BoostScheduleWindow window = currentBoostScheduleWindow();
+    return window.id == state.scheduleWindow ? window.remainingSeconds : 0;
+  }
+  const uint32_t elapsed = static_cast<uint32_t>(millis() - state.startedAt);
+  if (elapsed >= state.durationMs)
+    return 0;
+  return (state.durationMs - elapsed + 999UL) / 1000UL;
+}
 
 // these dimmers work with the Mycila::CycleStealingDimmer implementation
 bool yasolr_isCycleStealingDimmer(const char* type) {
@@ -356,7 +659,21 @@ void yasolr_init_router() {
 
   // Routing Tasks
 
-  routerTask.setEnabledWhen([]() { return !router.isCalibrationRunning(); });
+  boostSchedulePersistenceMutex = xSemaphoreCreateMutex();
+  esp_err_t storageResult = boostSchedulePersistenceMutex ? nvs_open("boost_schedule", NVS_READWRITE, &boostScheduleStorage) : ESP_ERR_NO_MEM;
+  if (storageResult == ESP_OK) {
+    storageResult = nvs_get_u32(boostScheduleStorage, "cancel_day", &boostScheduleCancelledWindow);
+    if (storageResult == ESP_ERR_NVS_NOT_FOUND)
+      storageResult = ESP_OK;
+  }
+  if (storageResult != ESP_OK) {
+    ESP_LOGE(TAG, "Boost Heat scheduling disabled: cannot read cancellation state: %s", esp_err_to_name(storageResult));
+    if (boostScheduleStorage)
+      nvs_close(boostScheduleStorage);
+    boostScheduleStorage = 0;
+  }
+
+  routerTask.setEnabledWhen([]() { return !router.isCalibrationRunning() || yasolr_is_boost_heat_controlling_outputs() || config.get<bool>(KEY_BOOST_SCHEDULE_ENABLE); });
   routerTask.setInterval(500);
   if (config.get<bool>(KEY_ENABLE_DEBUG))
     routerTask.enableProfiling();

@@ -118,10 +118,14 @@ namespace {
       grid.clearMetrics();
       f1atbSolar.clearMetrics();
       router.noDivert();
-      if (relay1) relay1->relay().off();
-      if (relay2) relay2->relay().off();
+      const bool boostHeatActive = yasolr_is_boost_heat_active();
+      if (!boostHeatActive && relay1) relay1->relay().off();
+      if (!boostHeatActive && relay2) relay2->relay().off();
       if (!reportedMissing) {
-        ESP_LOGW(TAG, "F1ATB sensor unavailable: automatic diversion and relays stopped");
+        if (boostHeatActive)
+          ESP_LOGW(TAG, "F1ATB sensor unavailable: automatic diversion stopped; Boost Heat continues");
+        else
+          ESP_LOGW(TAG, "F1ATB sensor unavailable: automatic diversion and relays stopped");
         reportedMissing = true;
       }
       hasReading = false;
@@ -140,18 +144,20 @@ void yasolr_init_f1atb_receiver() {
   coreTaskManager.addTask(receiverTask);
 }
 
-void yasolr_start_f1atb_receiver() {
+bool yasolr_start_f1atb_receiver() {
   if (!queue)
-    return;
+    return false;
   esp_err_t result = esp_now_init();
   if (result != ESP_OK) {
     ESP_LOGE(TAG, "F1ATB ESP-NOW initialization failed: %s", esp_err_to_name(result));
-    return;
+    return false;
   }
   result = esp_now_register_recv_cb(receive);
-  if (result != ESP_OK)
+  if (result != ESP_OK) {
     ESP_LOGE(TAG, "F1ATB ESP-NOW callback registration failed: %s", esp_err_to_name(result));
-  else
-    ESP_LOGI(TAG, "F1ATB ESP-NOW receiver started");
+    return false;
+  }
+  ESP_LOGI(TAG, "F1ATB ESP-NOW receiver started");
+  return true;
 }
 #endif

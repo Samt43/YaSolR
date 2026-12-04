@@ -44,6 +44,8 @@ namespace YaSolR {
 
       void _outputDimmerSlider(dash::SliderCard<float, 2>& card, Mycila::Router::Output& output) {
         card.onChange([&card, &output, this](float value) {
+          if (yasolr_is_boost_heat_controlling_outputs())
+            return;
           output.setDimmerDutyCycle(value / 100.0f);
           card.setValue(output.getDimmerDutyCycle() * 100.0f);
           dashboard.refresh(card);
@@ -53,6 +55,8 @@ namespace YaSolR {
 
       void _outputBypassSwitch(dash::ToggleButtonCard& card, Mycila::Router::Output& output) {
         card.onChange([&card, &output, this](bool value) {
+          if (yasolr_is_boost_heat_controlling_outputs())
+            return;
           output.setBypass(value);
           card.setValue(output.isBypassOn());
           dashboard.refresh(card);

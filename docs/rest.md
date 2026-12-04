@@ -32,6 +32,7 @@ curl -X GET http://<esp-ip>/api/config
 {
   "admin_pwd": "",
   "ap_mode_enable": "false",
+  "boost_duration": "4",
   "debug_enable": "true",
   "disp_angle": "0",
   "disp_enable": "true",
@@ -187,6 +188,14 @@ curl -X GET http://<esp-ip>/api/router
 ```json
 {
   "lights": "🟢 ⚫ ⚫",
+  "boost_heat": {
+    "active": false,
+    "remaining_seconds": 0,
+    "duration_hours": 4,
+    "schedule_enabled": false,
+    "schedule_start": "22:00",
+    "schedule_end": "02:00"
+  },
   "relay1": "off",
   "relay2": "off",
   "temperature": 24.5,
@@ -236,6 +245,24 @@ curl -X GET http://<esp-ip>/api/router
     }
   }
 }
+```
+
+Boost Heat activates the configured output loads and standalone relays for the saved duration. The duration is configured with `boost_duration` (1–24 hours, default 4). It can run without grid/F1ATB measurements; an independent hardware over-temperature cutoff is required. Configured local temperature limits are enforced whenever readings are available; missing local temperature readings do not block Boost Heat. Outputs with a bypass relay can use it without zero-cross. A dimmer that requires zero-cross remains off if synchronization is unavailable, including when automatic control resumes; dimmer types that do not require zero-cross can still run. Normal router control endpoints return `409` while Boost Heat is active.
+
+```bash
+# Start or stop Boost Heat
+curl -X POST -F "state=on" http://<esp-ip>/api/router/boost-heat
+curl -X POST -F "state=off" http://<esp-ip>/api/router/boost-heat
+```
+
+The optional daily Boost Heat schedule uses the configured local timezone and requires a valid synchronized clock. It supports overnight windows and resumes on boot during a window. Scheduled boosts end at the configured end time; manual boosts retain their duration. Manual OFF and safety stops suppress the current window, including across a reboot. If a scheduled start is rejected, it is not retried during that window.
+
+Configure one setting per request. Times must be distinct and use `HH:MM` (00:00–23:59):
+
+```bash
+curl -X POST -F "start=22:00" http://<esp-ip>/api/router/boost-heat/schedule
+curl -X POST -F "end=02:00" http://<esp-ip>/api/router/boost-heat/schedule
+curl -X POST -F "enabled=true" http://<esp-ip>/api/router/boost-heat/schedule
 ```
 
 ```bash

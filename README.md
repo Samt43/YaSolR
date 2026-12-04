@@ -32,8 +32,12 @@ energized.
 
 Select `F1ATB ESP-NOW` as the grid source to receive version 2 packets from
 sensor MAC `7C:D5:44:35:23:E0`. Channel 1 supplies grid measurements; channel 2
-is available under `f1atb.solar` in `/api/debug`. In access-point mode this build
-uses Wi-Fi channel 3; in station mode it follows the connected network. The
+is available under `f1atb.solar` in `/api/debug`. This build attempts to
+initialize Wi-Fi on channel 3 and uses channel 3 in access-point
+mode and in the fallback setup portal after a Wi-Fi
+connection timeout; in station mode it follows the connected network. Wi-Fi
+connection attempts and portal scans can temporarily interrupt ESP-NOW
+reception, and a failed connection is retried after the portal timeout. The
 sensor must use the same channel. MAC filtering is not authentication; the broadcast packets
 are unencrypted. After 30 seconds without a valid reading, automatic diversion
 is stopped and relays 1 and 2 are switched off.

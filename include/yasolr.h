@@ -74,7 +74,7 @@ extern void yasolr_init_config();
 extern Mycila::ESPConnect espConnect;
 extern void yasolr_init_network();
 #ifdef YASOLR_F1ATB_ESPNOW
-extern void yasolr_start_f1atb_receiver();
+extern bool yasolr_start_f1atb_receiver();
 extern void yasolr_init_f1atb_receiver();
 extern Mycila::metric::MetricSupport f1atbSolar;
 #endif
@@ -170,6 +170,11 @@ extern void yasolr_configure_output1_dimmer();
 extern void yasolr_configure_output2_dimmer();
 extern void yasolr_configure_output1_bypass_relay();
 extern void yasolr_configure_output2_bypass_relay();
+extern bool yasolr_start_boost_heat();
+extern void yasolr_stop_boost_heat();
+extern bool yasolr_is_boost_heat_active();
+extern bool yasolr_is_boost_heat_controlling_outputs();
+extern uint32_t yasolr_boost_heat_remaining_seconds();
 extern bool yasolr_isThyristorDimmer(const char* type);
 extern bool yasolr_isDacDimmer(const char* type);
 extern bool yasolr_isCycleStealingDimmer(const char* type);

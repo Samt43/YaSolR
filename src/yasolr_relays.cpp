@@ -147,7 +147,7 @@ void yasolr_init_relays() {
   });
 
   relayTask->setEnabledWhen([]() {
-    return ((relay1 && relay1->isAutoRelayEnabled()) || (relay2 && relay2->isAutoRelayEnabled())) && !router.isCalibrationRunning() && router.isAutoDimmerEnabled();
+    return ((relay1 && relay1->isAutoRelayEnabled()) || (relay2 && relay2->isAutoRelayEnabled())) && !router.isCalibrationRunning() && !yasolr_is_boost_heat_controlling_outputs() && router.isAutoDimmerEnabled();
   });
   relayTask->setInterval(config.get<uint16_t>(KEY_RELAY_CHECK_INTERVAL) * 1000);
 
