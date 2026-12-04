@@ -54,7 +54,7 @@ bypass and calibration functions are not covered by the sensor timeout.
 The GPIO mappings, sensor reception, timeout, and zero-cross behavior require
 isolated hardware testing before connecting loads.
 
-OSS builds use the ESP-DASH master branch, which sends single-component refreshes
+OSS builds use ESP-DASH 5.0.3, which sends single-component refreshes
 as `update:components` rather than layout fragments. Reload any dashboard pages
 left open on older firmware after updating.
 
