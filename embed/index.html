@@ -19,6 +19,8 @@
     header { display: flex; align-items: center; gap: 12px; padding: 10px 16px; background: var(--card); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 2; }
     header img { height: 32px; }
     header h1 { font-size: 18px; margin: 0; flex: 1; }
+    #device-time { font-variant-numeric: tabular-nums; white-space: nowrap; }
+    @media (max-width: 600px) { header { flex-wrap: wrap; } nav { width: 100%; } }
     nav { display: flex; gap: 4px; }
     nav a, nav button { padding: 6px 12px; border-radius: 6px; border: 0; background: none; color: var(--fg); cursor: pointer; text-decoration: none; font: inherit; }
     nav .active { background: var(--accent); color: #111; }
@@ -30,6 +32,16 @@
     .card h2 { font-size: 13px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; margin: 0 0 8px; }
     .big { font-size: 28px; font-weight: 600; }
     .unit { font-size: 14px; color: var(--muted); margin-left: 4px; }
+    #grid-gauge svg { display: block; width: 100%; max-width: 280px; margin: 8px auto 0; overflow: visible; }
+    #grid-gauge text { fill: var(--muted); font: 11px sans-serif; }
+    #grid-gauge .gauge-zero { fill: var(--fg); font-weight: 600; font-size: 13px; }
+    .gauge-tick { stroke: var(--muted); stroke-width: 1; }
+    #grid-needle { fill: var(--fg); transition: transform .35s ease-out; }
+    #grid-needle[hidden] { display: none; }
+    #grid-status { font-size: 13px; font-weight: 600; text-align: center; padding: 6px 10px; border-radius: 6px; background: var(--btn); margin: 10px 0; font-variant-numeric: tabular-nums; }
+    #grid-status[data-direction=import] { color: var(--bad); }
+    #grid-status[data-direction=export] { color: var(--ok); }
+    @media (prefers-reduced-motion: reduce) { #grid-needle { transition: none; } }
     .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--line); }
     .row:last-child { border-bottom: 0; }
     .row span:first-child { color: var(--muted); }
@@ -64,6 +76,7 @@
   <header>
     <img src="/logo" alt="YaSolR">
     <h1 id="title">YaSolR</h1>
+    <time id="device-time" title="Device local time (same as Boost schedule)">Time unavailable</time>
     <nav>
       <button data-tab="home" class="active">Overview</button>
       <button data-tab="config">Configuration</button>
@@ -80,6 +93,38 @@
 
       <div class="grid">
         <div class="card"><h2>Grid power</h2><span class="big" id="grid-power">-</span><span class="unit">W</span>
+          <div id="grid-gauge" role="meter" aria-label="Grid balance: import left, export right" aria-valuemin="-3000" aria-valuemax="3000">
+            <svg viewBox="0 0 240 165" aria-hidden="true">
+              <defs>
+                <linearGradient id="grid-gradient" gradientUnits="userSpaceOnUse" x1="20" y1="120" x2="220" y2="120">
+                  <stop offset="0%" stop-color="var(--bad)"/>
+                  <stop offset="50%" stop-color="#facc15"/>
+                  <stop offset="100%" stop-color="var(--ok)"/>
+                </linearGradient>
+              </defs>
+              <path d="M 20 120 A 100 100 0 0 1 220 120" fill="none" stroke="var(--line)" stroke-width="22" stroke-linecap="round"/>
+              <path d="M 20 120 A 100 100 0 0 1 220 120" fill="none" stroke="url(#grid-gradient)" stroke-width="12" stroke-linecap="round"/>
+              <g class="gauge-tick">
+                <path d="M 34 120 H 42"/>
+                <path d="M 34 120 H 42" transform="rotate(30 120 120)"/>
+                <path d="M 34 120 H 42" transform="rotate(60 120 120)"/>
+                <path d="M 34 120 H 42" transform="rotate(120 120 120)"/>
+                <path d="M 34 120 H 42" transform="rotate(150 120 120)"/>
+                <path d="M 34 120 H 42" transform="rotate(180 120 120)"/>
+              </g>
+              <path d="M 120 32 V 42" stroke="var(--fg)" stroke-width="2"/>
+              <text class="gauge-zero" x="120" y="60" text-anchor="middle">0 W</text>
+              <g id="grid-needle" hidden style="transform-origin:120px 120px; transform:rotate(0deg)">
+                <path d="M 117 120 L 120 47 L 123 120 Z" stroke="var(--card)" stroke-width="1"/>
+              </g>
+              <circle cx="120" cy="120" r="8" fill="var(--fg)" stroke="var(--card)" stroke-width="3"/>
+              <text x="8" y="144">-3000 W</text>
+              <text x="8" y="160">IMPORT</text>
+              <text x="232" y="144" text-anchor="end">+3000 W</text>
+              <text x="232" y="160" text-anchor="end">EXPORT</text>
+            </svg>
+          </div>
+          <div id="grid-status">Grid unavailable</div>
           <div class="row"><span>Voltage</span><span id="grid-voltage">-</span></div>
           <div class="row"><span>Frequency</span><span id="grid-freq">-</span></div>
         </div>
@@ -120,6 +165,20 @@
         <div class="card"><h2>Device</h2><div id="sys-device"></div></div>
         <div class="card"><h2>Network</h2><div id="sys-net"></div></div>
         <div class="card"><h2>Firmware</h2><div id="sys-fw"></div></div>
+      </div>
+      <div class="grid" id="output-maintenance">
+        <div class="card"><h2>Output 1 maintenance</h2>
+          <div class="actions">
+            <button class="btn calibrate" data-output="output1">Calibrate resistance</button>
+            <button class="btn pzem" data-output="output1">PZEM pairing</button>
+          </div>
+        </div>
+        <div class="card"><h2>Output 2 maintenance</h2>
+          <div class="actions">
+            <button class="btn calibrate" data-output="output2">Calibrate resistance</button>
+            <button class="btn pzem" data-output="output2">PZEM pairing</button>
+          </div>
+        </div>
       </div>
       <div class="card" style="margin-bottom:16px">
         <h2>Actions</h2>
@@ -186,6 +245,36 @@
       return res;
     }
     const getJson = async (path) => (await api(path)).json();
+    async function refreshTime() {
+      try {
+        const t = await getJson("/api/time");
+        $("device-time").textContent = t.local || "Time unavailable";
+      } catch (e) {
+        $("device-time").textContent = "Time unavailable";
+        $("device-time").title = e.message;
+      }
+    }
+
+    function updateGridGauge(power) {
+      const valid = typeof power === "number" && Number.isFinite(power);
+      const gauge = $("grid-gauge"), needle = $("grid-needle");
+      needle.toggleAttribute("hidden", !valid);
+      if (!valid) {
+        $("grid-status").removeAttribute("data-direction");
+        gauge.removeAttribute("aria-valuenow");
+        gauge.setAttribute("aria-valuetext", "Grid unavailable");
+        $("grid-status").textContent = "Grid unavailable";
+        return;
+      }
+      // Grid measurements are positive for import; the gauge is positive for export.
+      const balance = Math.max(-3000, Math.min(3000, -power));
+      needle.style.transform = `rotate(${balance / 3000 * 90}deg)`;
+      $("grid-status").dataset.direction = power > 0 ? "import" : power < 0 ? "export" : "balanced";
+      const status = power === 0 ? "Balanced: 0 W" : `${power > 0 ? "Import" : "Export"}: ${fmt(Math.abs(power), 1, "W")}`;
+      gauge.setAttribute("aria-valuenow", balance);
+      gauge.setAttribute("aria-valuetext", status);
+      $("grid-status").textContent = status;
+    }
 
     async function post(path, body, okMsg) {
       try {
@@ -224,11 +313,7 @@
         <div class="row temp-row"><span>Temperature</span><span class="temp"></span></div>
         <div class="row"><span>Bypass</span><label class="switch"><input type="checkbox" class="bypass"><i></i></label></div>
         <div class="row"><span>Dimmer</span><span class="duty"></span></div>
-        <input type="range" class="dimmer" min="0" max="100" step="0.1">
-        <div class="actions">
-          <button class="btn calibrate">Calibrate resistance</button>
-          <button class="btn pzem">PZEM pairing</button>
-        </div>`;
+        <input type="range" class="dimmer" min="0" max="100" step="0.1">`;
       el.querySelector("h2").textContent = title;
       const q = (c) => el.querySelector(c);
       const o = { el, q };
@@ -243,8 +328,6 @@
         }, 250);
       });
       q(".bypass").addEventListener("change", (e) => post(`/api/router/${key}/bypass`, { state: e.target.checked ? "on" : "off" }));
-      q(".calibrate").addEventListener("click", () => confirm("Start resistance calibration? Automatic control will be disabled.") && post(`/api/router/${key}/calibrate`, null, "Calibration started"));
-      q(".pzem").addEventListener("click", () => post(`/api/router/${key}/pzem-sync`, null, "PZEM pairing started"));
       outputs[key] = o;
       $("outputs").appendChild(el);
       return o;
@@ -351,6 +434,7 @@
         router = r;
         const rm = r.metrics || {}, gm = g || {};
         $("grid-power").textContent = fmt(gm.power, 0);
+        updateGridGauge(gm.power);
         $("grid-voltage").textContent = fmt(gm.voltage, 0, "V");
         $("grid-freq").textContent = fmt(gm.frequency, 1, "Hz");
         $("router-power").textContent = fmt(rm.power, 0);
@@ -391,6 +475,7 @@
           $("warnings-list").innerHTML = w.map((m) => `<li>${esc(m)}</li>`).join("");
         }
       } catch (e) {
+        updateGridGauge(null);
         /* device busy or restarting: retry on next tick */
       }
       refreshing = false;
@@ -401,6 +486,14 @@
       $("relay" + n).addEventListener("change", (e) => post("/api/router/relay" + n, { state: e.target.checked ? "on" : "off" }));
 
     // ---- system ----
+
+    document.querySelectorAll("#output-maintenance .calibrate").forEach((button) => {
+      button.addEventListener("click", () => confirm("Start resistance calibration? Automatic control will be disabled.") &&
+        post(`/api/router/${button.dataset.output}/calibrate`, null, "Calibration started"));
+    });
+    document.querySelectorAll("#output-maintenance .pzem").forEach((button) => {
+      button.addEventListener("click", () => post(`/api/router/${button.dataset.output}/pzem-sync`, null, "PZEM pairing started"));
+    });
 
     async function refreshSystem() {
       try {
@@ -466,11 +559,13 @@
     document.querySelectorAll("nav button").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
 
     timer = setInterval(() => {
+      refreshTime();
       if (activeTab === "home") refreshHome();
       else if (activeTab === "system") refreshSystem();
     }, 1000);
 
     refreshSystem();
+    refreshTime();
     showTab(["home", "config", "system"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "home");
   </script>
 </body>

@@ -617,6 +617,23 @@ void rest_api() {
 
   // grid
 
+  webServer.on("/api/time", HTTP_GET, [](AsyncWebServerRequest* request) {
+    AsyncJsonResponse* response = new AsyncJsonResponse();
+    JsonObject root = response->getRoot();
+    const time_t now = Mycila::Time::getUnixTime();
+    if (now) {
+      struct tm timeInfo;
+      localtime_r(&now, &timeInfo);
+      char localTime[9];
+      strftime(localTime, sizeof(localTime), "%H:%M:%S", &timeInfo);
+      root["local"] = localTime;
+    } else {
+      root["local"] = nullptr;
+    }
+    response->setLength();
+    request->send(response);
+  });
+
   webServer.on("/api/grid", HTTP_GET, [](AsyncWebServerRequest* request) {
     AsyncJsonResponse* response = new AsyncJsonResponse();
     JsonObject root = response->getRoot();
