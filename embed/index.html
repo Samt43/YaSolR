@@ -9,10 +9,10 @@
   <style>
     :root {
       --bg: #f3f5f8; --card: #fff; --fg: #1d2733; --muted: #6b7785; --line: #dde2e9;
-      --accent: #f59e0b; --ok: #16a34a; --warn: #d97706; --bad: #dc2626; --btn: #eef1f5;
+      --accent: #f59e0b; --ok: #16a34a; --warn: #d97706; --bad: #dc2626; --btn: #eef1f5; --solar-text: #a16207;
     }
     @media (prefers-color-scheme: dark) {
-      :root { --bg: #11161c; --card: #1a222b; --fg: #e6ebf1; --muted: #8f9bab; --line: #2b3541; --btn: #26303b; }
+      :root { --bg: #11161c; --card: #1a222b; --fg: #e6ebf1; --muted: #8f9bab; --line: #2b3541; --btn: #26303b; --solar-text: #facc15; }
     }
     * { box-sizing: border-box; }
     body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
@@ -28,19 +28,37 @@
     section { display: none; }
     section.active { display: block; }
     .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-bottom: 16px; }
+    .overview-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    @media (max-width: 999px) { .overview-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    @media (max-width: 699px) { .overview-grid { grid-template-columns: minmax(0, 1fr); } }
     .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
     .card h2 { font-size: 13px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; margin: 0 0 8px; }
     .big { font-size: 28px; font-weight: 600; }
     .unit { font-size: 14px; color: var(--muted); margin-left: 4px; }
-    #grid-gauge svg { display: block; width: 100%; max-width: 280px; margin: 8px auto 0; overflow: visible; }
+    .gauge-display { display: flex; align-items: center; justify-content: center; flex: 1; }
+    .gauge-card { display: flex; flex-direction: column; border-radius: 16px; padding: 8px; }
+    .gauge-panel { display: flex; flex-direction: column; flex: 1; background: transparent; }
+    #grid-gauge .gauge-electrical { fill: var(--muted); font: 10px system-ui, sans-serif; font-variant-numeric: tabular-nums; }
+    #grid-gauge .grid-reading { fill: var(--fg); font: 600 20px system-ui, sans-serif; }
+    #grid-gauge .grid-reading .gauge-unit { fill: var(--muted); font-size: 12px; }
+    #grid-gauge { flex: 1; min-width: 0; }
+    #grid-gauge svg { display: block; width: 100%; margin: 0 auto; overflow: visible; }
     #grid-gauge text { fill: var(--muted); font: 11px sans-serif; }
     #grid-gauge .gauge-zero { fill: var(--fg); font-weight: 600; font-size: 13px; }
     .gauge-tick { stroke: var(--muted); stroke-width: 1; }
     #grid-needle { fill: var(--fg); transition: transform .35s ease-out; }
     #grid-needle[hidden] { display: none; }
-    #grid-status { font-size: 13px; font-weight: 600; text-align: center; padding: 6px 10px; border-radius: 6px; background: var(--btn); margin: 10px 0; font-variant-numeric: tabular-nums; }
-    #grid-status[data-direction=import] { color: var(--bad); }
-    #grid-status[data-direction=export] { color: var(--ok); }
+    #grid-gauge #grid-status { font: 500 12px system-ui, sans-serif; fill: var(--fg); }
+    #grid-gauge #grid-status[data-direction=import] { fill: var(--bad); }
+    #grid-gauge #grid-status[data-direction=export] { fill: var(--ok); }
+    #grid-gauge .gauge-reading { font: 600 12px system-ui, sans-serif; paint-order: stroke; stroke: var(--card); stroke-width: 3px; stroke-linejoin: round; }
+    #grid-gauge #grid-routed-value { fill: var(--ok); }
+    #grid-gauge #grid-solar-value { fill: var(--solar-text); }
+    .gauge-reading[hidden] { display: none; }
+    #grid-routed-arc[hidden] { display: none; }
+    #grid-solar-arc[hidden] { display: none; }
+    #grid-solar-sun { fill: #facc15; font: 18px system-ui, sans-serif; }
+    #grid-solar-sun[hidden] { display: none; }
     @media (prefers-reduced-motion: reduce) { #grid-needle { transition: none; } }
     .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--line); }
     .row:last-child { border-bottom: 0; }
@@ -64,8 +82,11 @@
     #warnings { display: none; margin-bottom: 16px; border-color: var(--bad); }
     #warnings li { color: var(--bad); }
     #toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: #111; color: #fff; padding: 8px 16px; border-radius: 8px; display: none; z-index: 5; }
-    canvas { width: 100%; height: 160px; display: block; }
-    .legend { font-size: 12px; color: var(--muted); display: flex; gap: 12px; }
+    .history-card { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+    .history-plot { position: relative; flex: 1; min-height: 220px; }
+    #chart { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+    .legend { font-size: 12px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 12px; }
+    @media (min-width: 1000px) { .gauge-card, .history-card { grid-column: span 2; } }
     .legend b { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; }
     a { color: var(--accent); }
     iframe { width: 100%; height: 75vh; border: 0; background: var(--card); border-radius: 10px; }
@@ -91,10 +112,12 @@
         <ul id="warnings-list"></ul>
       </div>
 
-      <div class="grid">
-        <div class="card"><h2>Grid power</h2><span class="big" id="grid-power">-</span><span class="unit">W</span>
-          <div id="grid-gauge" role="meter" aria-label="Grid balance: import left, export right" aria-valuemin="-3000" aria-valuemax="3000">
-            <svg viewBox="0 0 240 165" aria-hidden="true">
+      <div class="grid overview-grid">
+        <div class="card gauge-card">
+          <div class="gauge-panel">
+          <div class="gauge-display">
+          <div id="grid-gauge" role="meter" aria-label="Grid balance: import left, export right" aria-valuemin="-1500" aria-valuemax="1500">
+            <svg viewBox="-16 -38 272 218">
               <defs>
                 <linearGradient id="grid-gradient" gradientUnits="userSpaceOnUse" x1="20" y1="120" x2="220" y2="120">
                   <stop offset="0%" stop-color="var(--bad)"/>
@@ -102,6 +125,10 @@
                   <stop offset="100%" stop-color="var(--ok)"/>
                 </linearGradient>
               </defs>
+              <path d="M 120 2.5 A 117.5 117.5 0 0 1 237.5 120" fill="none" stroke="var(--line)" stroke-width="5" stroke-linecap="round"/>
+              <path id="grid-solar-arc" d="M 120 2.5 A 117.5 117.5 0 0 1 237.5 120" pathLength="1500" fill="none" stroke="#facc15" stroke-width="5" stroke-linecap="round" stroke-dasharray="0 1500" hidden/>
+              <path d="M 120 -6.5 A 126.5 126.5 0 0 1 246.5 120" fill="none" stroke="var(--line)" stroke-width="5" stroke-linecap="round"/>
+              <path id="grid-routed-arc" d="M 120 -6.5 A 126.5 126.5 0 0 1 246.5 120" pathLength="1500" fill="none" stroke="var(--ok)" stroke-width="5" stroke-linecap="round" stroke-dasharray="0 1500" hidden/>
               <path d="M 20 120 A 100 100 0 0 1 220 120" fill="none" stroke="var(--line)" stroke-width="22" stroke-linecap="round"/>
               <path d="M 20 120 A 100 100 0 0 1 220 120" fill="none" stroke="url(#grid-gradient)" stroke-width="12" stroke-linecap="round"/>
               <g class="gauge-tick">
@@ -118,15 +145,34 @@
                 <path d="M 117 120 L 120 47 L 123 120 Z" stroke="var(--card)" stroke-width="1"/>
               </g>
               <circle cx="120" cy="120" r="8" fill="var(--fg)" stroke="var(--card)" stroke-width="3"/>
-              <text x="8" y="144">-3000 W</text>
-              <text x="8" y="160">IMPORT</text>
-              <text x="232" y="144" text-anchor="end">+3000 W</text>
-              <text x="232" y="160" text-anchor="end">EXPORT</text>
+              <text class="grid-reading" x="120" y="152" text-anchor="middle"><tspan id="grid-power">-</tspan><tspan class="gauge-unit"> W</tspan></text>
+              <text class="gauge-electrical" x="120" y="172" text-anchor="middle" aria-label="Voltage and zero-cross frequency"><tspan id="gauge-voltage">-</tspan><tspan> &#183; </tspan><tspan id="gauge-frequency">-</tspan></text>
+              <text x="8" y="152">-1500 W</text>
+              <text x="8" y="168">IMPORT</text>
+              <text x="232" y="152" text-anchor="end">+1500 W</text>
+              <text x="232" y="168" text-anchor="end">EXPORT</text>
+              <text id="grid-status" x="-8" y="-22" text-anchor="start">Grid unavailable</text>
+              <text id="grid-solar-sun" x="120" y="2.5" text-anchor="middle" dominant-baseline="central" hidden>&#9728;&#65039;</text>
+              <text id="grid-routed-value" class="gauge-reading" x="130" y="-16.5" hidden></text>
+              <text id="grid-solar-value" class="gauge-reading" x="130" y="20.5" hidden></text>
             </svg>
           </div>
-          <div id="grid-status">Grid unavailable</div>
+          </div>
+          </div>
+        </div>
+        <div class="card history-card">
+          <h2>History (last minute)</h2>
+          <div class="history-plot"><canvas id="chart" width="1000" height="220"></canvas></div>
+          <div class="legend"><span><b style="background:#3b82f6"></b>Grid power (W)</span><span><b style="background:#f59e0b"></b>Routed power (W)</span><span id="solar-legend" style="display:none"><b style="background:#22c55e"></b>Solar power (W)</span></div>
+        </div>
+        <div class="card"><h2>Grid details</h2>
           <div class="row"><span>Voltage</span><span id="grid-voltage">-</span></div>
-          <div class="row"><span>Frequency</span><span id="grid-freq">-</span></div>
+          <div class="row"><span>Frequency (zero-cross)</span><span id="grid-freq">-</span></div>
+          <div class="row"><span>Current</span><span id="grid-current">-</span></div>
+          <div class="row"><span>Apparent power</span><span id="grid-apparent">-</span></div>
+          <div class="row"><span>Power factor</span><span id="grid-pf">-</span></div>
+          <div class="row"><span>Imported energy</span><span id="grid-energy">-</span></div>
+          <div class="row"><span>Exported energy</span><span id="grid-returned">-</span></div>
         </div>
         <div class="card"><h2>Routed power</h2><span class="big" id="router-power">-</span><span class="unit">W</span>
           <div class="row"><span>Apparent</span><span id="router-apparent">-</span></div>
@@ -144,12 +190,6 @@
           <div class="row" id="relay2-row"><span>Relay 2</span><label class="switch"><input type="checkbox" id="relay2"><i></i></label></div>
           <div class="row" id="temp-row"><span>Router temperature</span><span id="temp">-</span></div>
         </div>
-      </div>
-
-      <div class="card" style="margin-bottom:16px">
-        <h2>History (last minute)</h2>
-        <canvas id="chart" width="1000" height="160"></canvas>
-        <div class="legend"><span><b style="background:#3b82f6"></b>Grid power (W)</span><span id="solar-legend" style="display:none"><b style="background:#22c55e"></b>Solar power (W)</span></div>
       </div>
 
       <div class="grid" id="outputs"></div>
@@ -255,6 +295,29 @@
       }
     }
 
+    function updatePowerGauge(kind, power) {
+      const valid = typeof power === "number" && Number.isFinite(power) && power >= 0;
+      const arc = $("grid-" + kind + "-arc");
+      arc.toggleAttribute("hidden", !valid || power === 0);
+      arc.setAttribute("stroke-dasharray", `${valid ? Math.min(1500, power) : 0} 1500`);
+      const value = $("grid-" + kind + "-value");
+      value.textContent = valid ? fmt(power, 1, "W") : "";
+      value.toggleAttribute("hidden", !valid);
+      const label = kind === "routed" ? "Routed power" : "Solar power";
+      value.setAttribute("aria-label", valid ? label + ": " + fmt(power, 1, "W") : label + " unavailable");
+      const angle = (valid ? Math.min(1500, power) : 0) / 1500 * Math.PI / 2;
+      const radius = kind === "solar" ? 117.5 : 126.5;
+      const x = 120 + radius * Math.sin(angle), y = 120 - radius * Math.cos(angle);
+      value.setAttribute("x", valid ? Math.max(-12, Math.min(x + 10, 252 - value.getComputedTextLength())) : x + 10);
+      value.setAttribute("y", y + (kind === "solar" ? 18 : -10));
+      if (kind === "solar") {
+        const sun = $("grid-solar-sun");
+        sun.toggleAttribute("hidden", !valid);
+        sun.setAttribute("x", x);
+        sun.setAttribute("y", y);
+      }
+    }
+
     function updateGridGauge(power) {
       const valid = typeof power === "number" && Number.isFinite(power);
       const gauge = $("grid-gauge"), needle = $("grid-needle");
@@ -267,13 +330,13 @@
         return;
       }
       // Grid measurements are positive for import; the gauge is positive for export.
-      const balance = Math.max(-3000, Math.min(3000, -power));
-      needle.style.transform = `rotate(${balance / 3000 * 90}deg)`;
+      const balance = Math.max(-1500, Math.min(1500, -power));
+      needle.style.transform = `rotate(${balance / 1500 * 90}deg)`;
       $("grid-status").dataset.direction = power > 0 ? "import" : power < 0 ? "export" : "balanced";
       const status = power === 0 ? "Balanced: 0 W" : `${power > 0 ? "Import" : "Export"}: ${fmt(Math.abs(power), 1, "W")}`;
       gauge.setAttribute("aria-valuenow", balance);
       gauge.setAttribute("aria-valuetext", status);
-      $("grid-status").textContent = status;
+      $("grid-status").textContent = power === 0 ? "Balanced" : power > 0 ? "Importing from grid" : "Exporting to grid";
     }
 
     async function post(path, body, okMsg) {
@@ -362,24 +425,52 @@
     }
 
     function drawChart() {
-      const c = $("chart"), g = c.getContext("2d"), w = c.width, h = c.height;
+      const c = $("chart"), rect = c.getBoundingClientRect(), w = rect.width, h = rect.height;
+      if (!w || !h) return;
+      const ratio = window.devicePixelRatio || 1;
+      const width = Math.round(w * ratio), height = Math.round(h * ratio);
+      if (c.width !== width || c.height !== height) { c.width = width; c.height = height; }
+      const g = c.getContext("2d");
+      g.setTransform(ratio, 0, 0, ratio, 0, 0);
       const css = getComputedStyle(document.body);
       g.clearRect(0, 0, w, h);
       const all = hist.grid.concat(hist.routed, solarOn ? hist.solar : [], [0]);
       let max = Math.max(...all), min = Math.min(...all);
       if (max === min) max = min + 1;
-      const y = (v) => h - 12 - ((v - min) / (max - min)) * (h - 24);
+      const rawStep = (max - min) / 4;
+      const magnitude = Math.pow(10, Math.floor(Math.log10(rawStep)));
+      const tickStep = Math.max(1, [1, 2, 5, 10].find((v) => v * magnitude >= rawStep) * magnitude);
+      min = Math.floor(min / tickStep) * tickStep;
+      max = Math.ceil(max / tickStep) * tickStep;
+      const ticks = [];
+      for (let value = min; value <= max; value += tickStep) ticks.push(value);
+      g.font = "12px sans-serif";
+      const left = Math.max(...ticks.map((v) => g.measureText(v + " W").width)) + 10;
+      const right = w - 12, top = 12, bottom = h - 28, plotWidth = right - left;
+      const y = (v) => bottom - ((v - min) / (max - min)) * (bottom - top);
+      const timeX = (seconds) => right - seconds / (POINTS - 1) * plotWidth;
       g.strokeStyle = css.getPropertyValue("--line");
       g.fillStyle = css.getPropertyValue("--muted");
-      g.font = "16px sans-serif";
-      g.beginPath(); g.moveTo(0, y(0)); g.lineTo(w, y(0)); g.stroke();
-      g.fillText(Math.round(max) + " W", 4, 14);
-      g.fillText(Math.round(min) + " W", 4, h - 2);
+      g.lineWidth = 1;
+      g.textAlign = "right"; g.textBaseline = "middle";
+      ticks.forEach((value) => {
+        g.beginPath(); g.moveTo(left, y(value)); g.lineTo(right, y(value)); g.stroke();
+        g.fillText(value + " W", left - 8, y(value));
+      });
+      g.textBaseline = "top";
+      [POINTS - 1, 45, 30, 15, 0].forEach((seconds, i, arr) => {
+        const x = timeX(seconds);
+        g.beginPath(); g.moveTo(x, top); g.lineTo(x, bottom); g.stroke();
+        g.textAlign = i === 0 ? "left" : i === arr.length - 1 ? "right" : "center";
+        g.fillText((seconds ? "-" + seconds : "0") + " s", x, bottom + 8);
+      });
+      g.strokeStyle = css.getPropertyValue("--muted");
+      g.beginPath(); g.moveTo(left, y(0)); g.lineTo(right, y(0)); g.stroke();
       const line = (arr, color) => {
         if (arr.length < 2) return;
         g.strokeStyle = color; g.lineWidth = 2; g.beginPath();
         arr.forEach((v, i) => {
-          const x = (i / (POINTS - 1)) * w + (w - (arr.length - 1) / (POINTS - 1) * w);
+          const x = timeX(arr.length - 1 - i);
           i ? g.lineTo(x, y(v)) : g.moveTo(x, y(v));
         });
         g.stroke();
@@ -390,18 +481,19 @@
 
       const n = hist.grid.length;
       if (hoverX === null || n < 1) return;
-      const step = w / (POINTS - 1), off = w - (n - 1) * step;
+      const step = plotWidth / (POINTS - 1), off = right - (n - 1) * step;
       const i = Math.max(0, Math.min(n - 1, Math.round((hoverX * w - off) / step)));
       const x = off + i * step;
       g.strokeStyle = css.getPropertyValue("--muted"); g.lineWidth = 1;
-      g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke();
+      g.beginPath(); g.moveTo(x, top); g.lineTo(x, bottom); g.stroke();
       const vals = [["Grid", hist.grid[i], "#3b82f6"], ["Routed", hist.routed[i], "#f59e0b"]];
       if (solarOn) vals.push(["Solar", hist.solar[i], "#22c55e"]);
       vals.forEach(([, v, col]) => { g.fillStyle = col; g.beginPath(); g.arc(x, y(v), 5, 0, 7); g.fill(); });
       const lines = [(i - n + 1) + " s"].concat(vals.map(([l, v]) => l + ": " + Math.round(v) + " W"));
       g.font = "16px sans-serif";
+      g.textAlign = "left"; g.textBaseline = "alphabetic";
       const bw = Math.max(...lines.map((t) => g.measureText(t).width)) + 16, bh = lines.length * 20 + 8;
-      const bx = x + 12 + bw > w ? x - 12 - bw : x + 12;
+      const bx = Math.max(0, Math.min(w - bw, x + 12 + bw > w ? x - 12 - bw : x + 12));
       g.fillStyle = css.getPropertyValue("--card") || "#222"; g.strokeStyle = css.getPropertyValue("--line");
       g.fillRect(bx, 4, bw, bh); g.strokeRect(bx, 4, bw, bh);
       g.fillStyle = css.getPropertyValue("--fg");
@@ -411,6 +503,7 @@
     let hoverX = null;
     (function () {
       const c = $("chart");
+      new ResizeObserver(drawChart).observe(c);
       const move = (e) => {
         const r = c.getBoundingClientRect();
         hoverX = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
@@ -425,6 +518,18 @@
 
     // ---- home ----
 
+    function updateGridDetails(metrics) {
+      $("grid-voltage").textContent = fmt(metrics.voltage, 1, "V");
+      $("grid-freq").textContent = fmt(metrics.zero_cross_frequency, 1, "Hz");
+      $("gauge-voltage").textContent = fmt(metrics.voltage, 1, "V");
+      $("gauge-frequency").textContent = fmt(metrics.zero_cross_frequency, 1, "Hz");
+      $("grid-current").textContent = fmt(metrics.current, 2, "A");
+      $("grid-apparent").textContent = fmt(metrics.apparent_power, 0, "VA");
+      $("grid-pf").textContent = fmt(metrics.power_factor, 2);
+      $("grid-energy").textContent = fmt(metrics.energy, 0, "Wh");
+      $("grid-returned").textContent = fmt(metrics.energy_returned, 0, "Wh");
+    }
+
     let refreshing = false, tick = 0;
     async function refreshHome() {
       if (refreshing || activeTab !== "home") return;
@@ -435,8 +540,8 @@
         const rm = r.metrics || {}, gm = g || {};
         $("grid-power").textContent = fmt(gm.power, 0);
         updateGridGauge(gm.power);
-        $("grid-voltage").textContent = fmt(gm.voltage, 0, "V");
-        $("grid-freq").textContent = fmt(gm.frequency, 1, "Hz");
+        updateGridDetails(gm);
+        updatePowerGauge("routed", rm.power);
         $("router-power").textContent = fmt(rm.power, 0);
         $("router-apparent").textContent = fmt(rm.apparent_power, 0, "VA");
         $("router-current").textContent = fmt(rm.current, 2, "A");
@@ -463,6 +568,7 @@
         let solar = null;
         try { const s = await getJson("/api/f1atb/solar"); if (typeof s.power === "number") solar = s.power; } catch (e) {}
         solarOn = solar !== null;
+        updatePowerGauge("solar", solar);
         $("solar-legend").style.display = solarOn ? "" : "none";
         push(hist.grid, gm.power);
         push(hist.routed, rm.power);
@@ -476,6 +582,9 @@
         }
       } catch (e) {
         updateGridGauge(null);
+        updateGridDetails({});
+        updatePowerGauge("routed", null);
+        updatePowerGauge("solar", null);
         /* device busy or restarting: retry on next tick */
       }
       refreshing = false;

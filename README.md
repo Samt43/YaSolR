@@ -54,9 +54,26 @@ bypass and calibration functions are not covered by the sensor timeout.
 The GPIO mappings, sensor reception, timeout, and zero-cross behavior require
 isolated hardware testing before connecting loads.
 
-OSS builds use ESP-DASH 5.0.3, which sends single-component refreshes
-as `update:components` rather than layout fragments. Reload any dashboard pages
-left open on older firmware after updating.
+The embedded dashboard runs without external web assets. Its Balanced layout
+places the centred grid dial on a transparent drawing background with compact
+status in the drawing's top-left corner. A centred power reading sits
+below the needle pivot, aligned with the -1500 W and +1500 W scale values,
+with voltage and zero-cross frequency on one line below it,
+alongside History. At screen widths of 1000 px or more,
+both cards span two columns. The drawing fills the gauge's available width
+with minimal padding and preserves its proportions. Its grid dial uses a
+red-to-green scale from -1500 W (import) to +1500 W (export), with zero at the top. A green outer
+arc shows routed power from zero toward the export side; a yellow arc between
+the main dial and routed arc shows F1ATB solar power, with a sun marker at its
+endpoint. Both are capped visually at 1500 W, with full values
+shown in labels that follow each arc's endpoint. Voltage and other electrical readings are in a separate
+Grid details card below the dial. The displayed frequency comes
+from the online zero-cross analyzer (`zero_cross_frequency` in `/api/grid`),
+not the grid measurement source, and shows `-` when detection is unavailable.
+History is the second Overview widget and its chart fills the card, with grid, routed and available solar
+power in its legend, labelled watt and relative-second scales, and grid lines.
+Configuration uses the dashboard's light/dark theme and
+stacks setting descriptions above their controls on small screens.
 
 Please look at the website to know which firmware to download and flash.
 
