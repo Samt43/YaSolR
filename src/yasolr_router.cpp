@@ -4,7 +4,6 @@
  */
 #include <yasolr.h>
 #include <yasolr_boost_schedule.h>
-#include <yasolr_dashboard.h>
 
 #include <nvs.h>
 #include <freertos/semphr.h>
@@ -317,19 +316,16 @@ static Mycila::Task frequencyMonitorTask("Frequency", []() {
     if (Mycila::Dimmer::getSemiPeriod() != semiPeriod) {
       ESP_LOGI(TAG, "Updating dimmer semi-period to: %" PRIu16 " us", semiPeriod);
       Mycila::Dimmer::setSemiPeriod(semiPeriod);
-      dashboardInitTask.resume();
     }
 
     if (dimmer1 && dimmer1->isEnabled() && !dimmer1->isOnline()) {
       ESP_LOGI(TAG, "Switch Output 1 Dimmer online");
       dimmer1->setOnline(true);
-      dashboardInitTask.resume();
     }
 
     if (dimmer2 && dimmer2->isEnabled() && !dimmer2->isOnline()) {
       ESP_LOGI(TAG, "Switch Output 2 Dimmer online");
       dimmer2->setOnline(true);
-      dashboardInitTask.resume();
     }
 
   } else {
@@ -338,20 +334,17 @@ static Mycila::Task frequencyMonitorTask("Frequency", []() {
     if (dimmer1 && dimmer1->isEnabled() && dimmer1->isOnline()) {
       ESP_LOGW(TAG, "Switch Output 1 Dimmer offline");
       dimmer1->setOnline(false);
-      dashboardInitTask.resume();
     }
 
     if (dimmer2 && dimmer2->isEnabled() && dimmer2->isOnline()) {
       ESP_LOGW(TAG, "Switch Output 2 Dimmer offline");
       dimmer2->setOnline(false);
-      dashboardInitTask.resume();
     }
 
     // remove semi-period to avoid using wrong value
     if (Mycila::Dimmer::getSemiPeriod() != semiPeriod) {
       ESP_LOGI(TAG, "Updating dimmer semi-period to: %" PRIu16 " us", semiPeriod);
       Mycila::Dimmer::setSemiPeriod(semiPeriod);
-      dashboardInitTask.resume();
     }
   }
 });

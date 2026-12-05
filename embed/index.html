@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>YaSolR</title>
+  <link rel="icon" href="/logo-icon">
+  <style>
+    :root {
+      --bg: #f3f5f8; --card: #fff; --fg: #1d2733; --muted: #6b7785; --line: #dde2e9;
+      --accent: #f59e0b; --ok: #16a34a; --warn: #d97706; --bad: #dc2626; --btn: #eef1f5;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg: #11161c; --card: #1a222b; --fg: #e6ebf1; --muted: #8f9bab; --line: #2b3541; --btn: #26303b; }
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+    header { display: flex; align-items: center; gap: 12px; padding: 10px 16px; background: var(--card); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 2; }
+    header img { height: 32px; }
+    header h1 { font-size: 18px; margin: 0; flex: 1; }
+    nav { display: flex; gap: 4px; }
+    nav a, nav button { padding: 6px 12px; border-radius: 6px; border: 0; background: none; color: var(--fg); cursor: pointer; text-decoration: none; font: inherit; }
+    nav .active { background: var(--accent); color: #111; }
+    main { max-width: 1100px; margin: 0 auto; padding: 16px; }
+    section { display: none; }
+    section.active { display: block; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-bottom: 16px; }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+    .card h2 { font-size: 13px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; margin: 0 0 8px; }
+    .big { font-size: 28px; font-weight: 600; }
+    .unit { font-size: 14px; color: var(--muted); margin-left: 4px; }
+    .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--line); }
+    .row:last-child { border-bottom: 0; }
+    .row span:first-child { color: var(--muted); }
+    .badge { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12px; background: var(--btn); }
+    .badge.on { background: var(--ok); color: #fff; }
+    .badge.warn { background: var(--warn); color: #fff; }
+    button.btn { padding: 6px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--btn); color: var(--fg); cursor: pointer; font: inherit; }
+    button.btn:hover { border-color: var(--accent); }
+    button.btn.danger { color: var(--bad); }
+    button.btn:disabled { opacity: .5; cursor: default; }
+    .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+    input[type=range] { width: 100%; accent-color: var(--accent); }
+    .switch { position: relative; width: 40px; height: 22px; flex: none; }
+    .switch input { opacity: 0; width: 0; height: 0; }
+    .switch i { position: absolute; inset: 0; background: var(--line); border-radius: 22px; cursor: pointer; transition: .15s; }
+    .switch i::before { content: ""; position: absolute; width: 16px; height: 16px; left: 3px; top: 3px; background: #fff; border-radius: 50%; transition: .15s; }
+    .switch input:checked + i { background: var(--ok); }
+    .switch input:checked + i::before { transform: translateX(18px); }
+    .switch input:disabled + i { opacity: .5; cursor: default; }
+    #warnings { display: none; margin-bottom: 16px; border-color: var(--bad); }
+    #warnings li { color: var(--bad); }
+    #toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: #111; color: #fff; padding: 8px 16px; border-radius: 8px; display: none; z-index: 5; }
+    canvas { width: 100%; height: 160px; display: block; }
+    .legend { font-size: 12px; color: var(--muted); display: flex; gap: 12px; }
+    .legend b { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; }
+    a { color: var(--accent); }
+    iframe { width: 100%; height: 75vh; border: 0; background: var(--card); border-radius: 10px; }
+  </style>
+</head>
+
+<body>
+  <header>
+    <img src="/logo" alt="YaSolR">
+    <h1 id="title">YaSolR</h1>
+    <nav>
+      <button data-tab="home" class="active">Overview</button>
+      <button data-tab="config">Configuration</button>
+      <button data-tab="system">System</button>
+    </nav>
+  </header>
+
+  <main>
+    <section id="home" class="active">
+      <div id="warnings" class="card">
+        <h2>Warnings</h2>
+        <ul id="warnings-list"></ul>
+      </div>
+
+      <div class="grid">
+        <div class="card"><h2>Grid power</h2><span class="big" id="grid-power">-</span><span class="unit">W</span>
+          <div class="row"><span>Voltage</span><span id="grid-voltage">-</span></div>
+          <div class="row"><span>Frequency</span><span id="grid-freq">-</span></div>
+        </div>
+        <div class="card"><h2>Routed power</h2><span class="big" id="router-power">-</span><span class="unit">W</span>
+          <div class="row"><span>Apparent</span><span id="router-apparent">-</span></div>
+          <div class="row"><span>Current</span><span id="router-current">-</span></div>
+          <div class="row"><span>Energy</span><span id="router-energy">-</span></div>
+        </div>
+        <div class="card" id="boost-card"><h2>Boost Heat</h2>
+          <div class="row"><span>Status</span><span id="boost-status">-</span></div>
+          <div class="row"><span>Remaining</span><span id="boost-remaining">-</span></div>
+          <div class="row"><span>Daily schedule</span><span id="boost-schedule">-</span></div>
+          <div class="actions"><button class="btn" id="boost-toggle">Start</button></div>
+        </div>
+        <div class="card" id="relays-card"><h2>Relays</h2>
+          <div class="row" id="relay1-row"><span>Relay 1</span><label class="switch"><input type="checkbox" id="relay1"><i></i></label></div>
+          <div class="row" id="relay2-row"><span>Relay 2</span><label class="switch"><input type="checkbox" id="relay2"><i></i></label></div>
+          <div class="row" id="temp-row"><span>Router temperature</span><span id="temp">-</span></div>
+        </div>
+      </div>
+
+      <div class="card" style="margin-bottom:16px">
+        <h2>History (last minute)</h2>
+        <canvas id="chart" width="1000" height="160"></canvas>
+        <div class="legend"><span><b style="background:#3b82f6"></b>Grid power (W)</span><span id="solar-legend" style="display:none"><b style="background:#22c55e"></b>Solar power (W)</span></div>
+      </div>
+
+      <div class="grid" id="outputs"></div>
+    </section>
+
+    <section id="config">
+      <iframe id="config-frame" title="Configuration"></iframe>
+    </section>
+
+    <section id="system">
+      <div class="grid">
+        <div class="card"><h2>Application</h2><div id="sys-app"></div></div>
+        <div class="card"><h2>Device</h2><div id="sys-device"></div></div>
+        <div class="card"><h2>Network</h2><div id="sys-net"></div></div>
+        <div class="card"><h2>Firmware</h2><div id="sys-fw"></div></div>
+      </div>
+      <div class="card" style="margin-bottom:16px">
+        <h2>Actions</h2>
+        <div class="actions">
+          <button class="btn" id="act-restart">Restart</button>
+          <button class="btn" id="act-safeboot">Restart in SafeBoot mode</button>
+          <button class="btn danger" id="act-reset">Reset configuration</button>
+          <button class="btn" id="act-energy">Reset energy counters</button>
+          <a class="btn" style="text-decoration:none" href="/api/config/backup" download>Backup configuration</a>
+        </div>
+        <div class="actions">
+          <input type="file" id="restore-file" accept=".txt">
+          <button class="btn" id="act-restore">Restore configuration</button>
+        </div>
+        <div class="actions">
+          <input type="file" id="safeboot-file" accept=".bin,.gz">
+          <button class="btn" id="act-safeboot-upload">Update SafeBoot recovery partition</button>
+          <span id="safeboot-status"></span>
+        </div>
+        <div class="actions">
+          <input type="file" id="cert-file" accept=".pem">
+          <button class="btn" id="act-cert">Upload MQTT server certificate</button>
+          <button class="btn danger" id="act-cert-del">Delete certificate</button>
+        </div>
+      </div>
+      <div class="card">
+        <h2>Debug</h2>
+        <div class="actions">
+          <a class="btn" style="text-decoration:none" href="/console" target="_blank">Web console</a>
+          <a class="btn" style="text-decoration:none" href="/api/debug" target="_blank">Debug information</a>
+          <a class="btn" style="text-decoration:none" href="/api/logs.txt" target="_blank">Startup logs</a>
+          <a class="btn" style="text-decoration:none" href="/api" target="_blank">REST API</a>
+        </div>
+      </div>
+    </section>
+  </main>
+  <div id="toast"></div>
+
+  <script>
+    "use strict";
+    const $ = (id) => document.getElementById(id);
+    const POINTS = 60;
+    const hist = { grid: [], routed: [], solar: [] };
+    let solarOn = false;
+    const outputs = {};
+    let router = null, activeTab = "home", timer = null;
+
+    function toast(msg) {
+      const t = $("toast");
+      t.textContent = msg;
+      t.style.display = "block";
+      clearTimeout(toast.h);
+      toast.h = setTimeout(() => (t.style.display = "none"), 3500);
+    }
+
+    async function api(path, method, body) {
+      const opts = { method: method || "GET" };
+      if (body) opts.body = new URLSearchParams(body);
+      const res = await fetch(path, opts);
+      if (!res.ok) {
+        const text = await res.text().catch(() => "");
+        throw new Error(res.status === 409 ? "Not available right now" : text || "HTTP " + res.status);
+      }
+      return res;
+    }
+    const getJson = async (path) => (await api(path)).json();
+
+    async function post(path, body, okMsg) {
+      try {
+        await api(path, "POST", body);
+        if (okMsg) toast(okMsg);
+        refreshHome();
+      } catch (e) {
+        toast(e.message);
+        refreshHome();
+      }
+    }
+
+    const fmt = (v, d, u) => (v === undefined || v === null || isNaN(v) ? "-" : Number(v).toFixed(d) + (u ? " " + u : ""));
+    const row = (k, v) => `<div class="row"><span>${esc(k)}</span><span>${esc(v)}</span></div>`;
+    const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+    function duration(sec) {
+      sec = Math.max(0, Math.floor(sec));
+      const d = Math.floor(sec / 86400), h = Math.floor((sec % 86400) / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+      return (d ? d + "d " : "") + (h || d ? h + "h " : "") + m + "m " + s + "s";
+    }
+
+    // ---- outputs ----
+
+    function buildOutput(key, title) {
+      const el = document.createElement("div");
+      el.className = "card";
+      el.innerHTML = `
+        <h2></h2>
+        <div class="row"><span>State</span><span class="state"></span></div>
+        <div class="row"><span>Power</span><span class="power"></span></div>
+        <div class="row"><span>Apparent power</span><span class="apparent"></span></div>
+        <div class="row"><span>Current</span><span class="current"></span></div>
+        <div class="row"><span>Resistance</span><span class="resistance"></span></div>
+        <div class="row"><span>Energy</span><span class="energy"></span></div>
+        <div class="row temp-row"><span>Temperature</span><span class="temp"></span></div>
+        <div class="row"><span>Bypass</span><label class="switch"><input type="checkbox" class="bypass"><i></i></label></div>
+        <div class="row"><span>Dimmer</span><span class="duty"></span></div>
+        <input type="range" class="dimmer" min="0" max="100" step="0.1">
+        <div class="actions">
+          <button class="btn calibrate">Calibrate resistance</button>
+          <button class="btn pzem">PZEM pairing</button>
+        </div>`;
+      el.querySelector("h2").textContent = title;
+      const q = (c) => el.querySelector(c);
+      const o = { el, q };
+      const slider = q(".dimmer");
+      slider.addEventListener("input", () => {
+        o.dragging = true;
+        q(".duty").textContent = Number(slider.value).toFixed(1) + " %";
+        clearTimeout(o.debounce);
+        o.debounce = setTimeout(async () => {
+          try { await api(`/api/router/${key}/dimmer`, "POST", { duty_cycle: slider.value }); } catch (e) { toast(e.message); }
+          o.dragging = false;
+        }, 250);
+      });
+      q(".bypass").addEventListener("change", (e) => post(`/api/router/${key}/bypass`, { state: e.target.checked ? "on" : "off" }));
+      q(".calibrate").addEventListener("click", () => confirm("Start resistance calibration? Automatic control will be disabled.") && post(`/api/router/${key}/calibrate`, null, "Calibration started"));
+      q(".pzem").addEventListener("click", () => post(`/api/router/${key}/pzem-sync`, null, "PZEM pairing started"));
+      outputs[key] = o;
+      $("outputs").appendChild(el);
+      return o;
+    }
+
+    function updateOutput(key, title, data) {
+      const o = outputs[key] || buildOutput(key, title);
+      const q = o.q, m = data.metrics || {};
+      q(".state").innerHTML = `<span class="badge ${data.state === "idle" ? "" : "on"}">${esc(data.state)}</span> <span class="badge ${data.consuming === "on" ? "on" : ""}">${esc(data.consuming)}</span>`;
+      q(".power").textContent = fmt(m.power, 0, "W");
+      q(".apparent").textContent = fmt(m.apparent_power, 0, "VA");
+      q(".current").textContent = fmt(m.current, 2, "A");
+      q(".resistance").textContent = m.current > 0.05 ? fmt(m.voltage / m.current, 1, "Ω") : "-";
+      q(".energy").textContent = fmt(m.energy, 0, "Wh");
+      q(".temp-row").style.display = data.temperature === undefined ? "none" : "";
+      q(".temp").textContent = fmt(data.temperature, 1, "°C");
+      const lock = router.boost_heat.active;
+      q(".bypass").checked = data.bypass === "on";
+      q(".bypass").disabled = lock;
+      q(".dimmer").disabled = lock;
+      if (!o.dragging) {
+        q(".dimmer").value = data.duty_cycle;
+        q(".duty").textContent = fmt(data.duty_cycle, 1, "%");
+      }
+    }
+
+    // ---- chart ----
+
+    function push(arr, v) {
+      arr.push(isNaN(v) ? 0 : v);
+      if (arr.length > POINTS) arr.shift();
+    }
+
+    function drawChart() {
+      const c = $("chart"), g = c.getContext("2d"), w = c.width, h = c.height;
+      const css = getComputedStyle(document.body);
+      g.clearRect(0, 0, w, h);
+      const all = hist.grid.concat(hist.routed, solarOn ? hist.solar : [], [0]);
+      let max = Math.max(...all), min = Math.min(...all);
+      if (max === min) max = min + 1;
+      const y = (v) => h - 12 - ((v - min) / (max - min)) * (h - 24);
+      g.strokeStyle = css.getPropertyValue("--line");
+      g.fillStyle = css.getPropertyValue("--muted");
+      g.font = "16px sans-serif";
+      g.beginPath(); g.moveTo(0, y(0)); g.lineTo(w, y(0)); g.stroke();
+      g.fillText(Math.round(max) + " W", 4, 14);
+      g.fillText(Math.round(min) + " W", 4, h - 2);
+      const line = (arr, color) => {
+        if (arr.length < 2) return;
+        g.strokeStyle = color; g.lineWidth = 2; g.beginPath();
+        arr.forEach((v, i) => {
+          const x = (i / (POINTS - 1)) * w + (w - (arr.length - 1) / (POINTS - 1) * w);
+          i ? g.lineTo(x, y(v)) : g.moveTo(x, y(v));
+        });
+        g.stroke();
+      };
+      line(hist.grid, "#3b82f6");
+      line(hist.routed, "#f59e0b");
+      if (solarOn) line(hist.solar, "#22c55e");
+
+      const n = hist.grid.length;
+      if (hoverX === null || n < 1) return;
+      const step = w / (POINTS - 1), off = w - (n - 1) * step;
+      const i = Math.max(0, Math.min(n - 1, Math.round((hoverX * w - off) / step)));
+      const x = off + i * step;
+      g.strokeStyle = css.getPropertyValue("--muted"); g.lineWidth = 1;
+      g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke();
+      const vals = [["Grid", hist.grid[i], "#3b82f6"], ["Routed", hist.routed[i], "#f59e0b"]];
+      if (solarOn) vals.push(["Solar", hist.solar[i], "#22c55e"]);
+      vals.forEach(([, v, col]) => { g.fillStyle = col; g.beginPath(); g.arc(x, y(v), 5, 0, 7); g.fill(); });
+      const lines = [(i - n + 1) + " s"].concat(vals.map(([l, v]) => l + ": " + Math.round(v) + " W"));
+      g.font = "16px sans-serif";
+      const bw = Math.max(...lines.map((t) => g.measureText(t).width)) + 16, bh = lines.length * 20 + 8;
+      const bx = x + 12 + bw > w ? x - 12 - bw : x + 12;
+      g.fillStyle = css.getPropertyValue("--card") || "#222"; g.strokeStyle = css.getPropertyValue("--line");
+      g.fillRect(bx, 4, bw, bh); g.strokeRect(bx, 4, bw, bh);
+      g.fillStyle = css.getPropertyValue("--fg");
+      lines.forEach((t, k) => g.fillText(t, bx + 8, 24 + k * 20));
+    }
+
+    let hoverX = null;
+    (function () {
+      const c = $("chart");
+      const move = (e) => {
+        const r = c.getBoundingClientRect();
+        hoverX = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+        drawChart();
+      };
+      c.style.touchAction = "pan-y";
+      c.addEventListener("pointermove", move);
+      c.addEventListener("pointerdown", move);
+      c.addEventListener("pointerleave", () => { hoverX = null; drawChart(); });
+      c.addEventListener("pointerup", (e) => { if (e.pointerType === "touch") { hoverX = null; drawChart(); } });
+    })();
+
+    // ---- home ----
+
+    let refreshing = false, tick = 0;
+    async function refreshHome() {
+      if (refreshing || activeTab !== "home") return;
+      refreshing = true;
+      try {
+        const [r, g] = await Promise.all([getJson("/api/router"), getJson("/api/grid")]);
+        router = r;
+        const rm = r.metrics || {}, gm = g || {};
+        $("grid-power").textContent = fmt(gm.power, 0);
+        $("grid-voltage").textContent = fmt(gm.voltage, 0, "V");
+        $("grid-freq").textContent = fmt(gm.frequency, 1, "Hz");
+        $("router-power").textContent = fmt(rm.power, 0);
+        $("router-apparent").textContent = fmt(rm.apparent_power, 0, "VA");
+        $("router-current").textContent = fmt(rm.current, 2, "A");
+        $("router-energy").textContent = fmt(rm.energy, 0, "Wh");
+
+        const b = r.boost_heat;
+        $("boost-status").innerHTML = `<span class="badge ${b.active ? "warn" : ""}">${b.active ? "active" : "off"}</span>`;
+        $("boost-remaining").textContent = b.active ? duration(b.remaining_seconds) : "-";
+        $("boost-schedule").textContent = b.schedule_enabled ? `${b.schedule_start} → ${b.schedule_end}` : "disabled";
+        $("boost-toggle").textContent = b.active ? "Stop" : `Start (${b.duration_hours} h)`;
+
+        for (const n of [1, 2]) {
+          const v = r["relay" + n];
+          $("relay" + n + "-row").style.display = v === undefined ? "none" : "";
+          $("relay" + n).checked = v === "on";
+          $("relay" + n).disabled = b.active;
+        }
+        $("temp-row").style.display = r.temperature === undefined ? "none" : "";
+        $("temp").textContent = fmt(r.temperature, 1, "°C");
+
+        updateOutput("output1", "Output 1", r.output1);
+        updateOutput("output2", "Output 2", r.output2);
+
+        let solar = null;
+        try { const s = await getJson("/api/f1atb/solar"); if (typeof s.power === "number") solar = s.power; } catch (e) {}
+        solarOn = solar !== null;
+        $("solar-legend").style.display = solarOn ? "" : "none";
+        push(hist.grid, gm.power);
+        push(hist.routed, rm.power);
+        push(hist.solar, solarOn ? solar : 0);
+        drawChart();
+
+        if (tick++ % 5 === 0) {
+          const w = await getJson("/api/warnings");
+          $("warnings").style.display = w.length ? "block" : "none";
+          $("warnings-list").innerHTML = w.map((m) => `<li>${esc(m)}</li>`).join("");
+        }
+      } catch (e) {
+        /* device busy or restarting: retry on next tick */
+      }
+      refreshing = false;
+    }
+
+    $("boost-toggle").addEventListener("click", () => post("/api/router/boost-heat", { state: router && router.boost_heat.active ? "off" : "on" }));
+    for (const n of [1, 2])
+      $("relay" + n).addEventListener("change", (e) => post("/api/router/relay" + n, { state: e.target.checked ? "on" : "off" }));
+
+    // ---- system ----
+
+    async function refreshSystem() {
+      try {
+        const s = await getJson("/api/system");
+        $("title").textContent = `${s.app.name} ${s.app.model}`;
+        $("sys-app").innerHTML = row("Name", s.app.name) + row("Model", s.app.model) + row("Version", s.app.version) +
+          row("Latest version", s.app.latest_version || "-") + row("Manufacturer", s.app.manufacturer);
+        $("sys-device").innerHTML = row("ID", s.device.id) + row("Chip", `${s.device.model} rev ${s.device.revision}`) +
+          row("CPU", `${s.device.cores} × ${s.device.cpu_freq} MHz`) + row("Boots", s.device.boots) +
+          row("Uptime", duration(s.device.uptime)) +
+          row("Heap", `${Math.round(s.device.heap.used / 1024)} / ${Math.round(s.device.heap.total / 1024)} KB (${fmt(s.device.heap.usage, 1, "%")})`);
+        const n = s.network;
+        $("sys-net").innerHTML = row("Hostname", n.hostname) + row("Mode", n.mode) + row("IP address", n.ip_address) +
+          row("MAC address", n.mac_address) + row("NTP", n.ntp) +
+          (n.mode === "wifi" ? row("SSID", n.wifi.ssid) + row("BSSID", n.wifi.bssid) + row("RSSI", n.wifi.rssi + " dBm") + row("Signal", n.wifi.quality + " %") : "");
+        const f = s.firmware;
+        $("sys-fw").innerHTML = row("Build env", f.build.env) + row("Branch", f.build.branch) + row("Hash", f.build.hash) +
+          row("Built", f.build.timestamp) + row("Debug", f.debug ? "yes" : "no");
+      } catch (e) { /* ignore */ }
+    }
+
+    function afterRestart() {
+      toast("Device is restarting...");
+      setTimeout(() => location.reload(), 8000);
+    }
+
+    $("act-restart").addEventListener("click", () => confirm("Restart the device?") && api("/api/system/restart", "POST").then(afterRestart));
+    $("act-safeboot").addEventListener("click", () => confirm("Restart in SafeBoot mode?") && api("/api/system/safeboot", "POST").then(afterRestart));
+    $("act-reset").addEventListener("click", () => confirm("Erase the whole configuration and restart?") && api("/api/system/reset", "POST").then(afterRestart));
+    $("act-energy").addEventListener("click", () => confirm("Reset energy counters?") && post("/api/system/energy-reset", null, "Energy counters reset"));
+
+    async function upload(inputId, url, okMsg, after) {
+      const f = $(inputId).files[0];
+      if (!f) return toast("Select a file first");
+      const fd = new FormData();
+      fd.append("file", f);
+      try {
+        const res = await fetch(url, { method: "POST", body: fd });
+        if (!res.ok) throw new Error((await res.text()) || "Upload failed");
+        toast(okMsg);
+        if (after) after();
+      } catch (e) { toast(e.message); }
+    }
+    $("act-restore").addEventListener("click", () => upload("restore-file", "/api/config/restore", "Configuration restored", () => setTimeout(() => location.reload(), 2000)));
+    $("act-cert").addEventListener("click", () => upload("cert-file", "/api/config/mqttServerCertificate", "Certificate uploaded"));
+    $("act-cert-del").addEventListener("click", () => confirm("Delete the MQTT server certificate?") && api("/api/config/mqttServerCertificate", "DELETE").then(() => toast("Certificate deleted")).catch((e) => toast(e.message)));
+    $("act-safeboot-upload").addEventListener("click", async () => {
+      await upload("safeboot-file", "/api/safeboot/upload", "SafeBoot partition updated");
+      try { const s = await getJson("/api/safeboot/status"); $("safeboot-status").textContent = s.message; } catch (e) { /* ignore */ }
+    });
+
+    // ---- tabs ----
+
+    function showTab(name) {
+      activeTab = name;
+      document.querySelectorAll("section").forEach((s) => s.classList.toggle("active", s.id === name));
+      document.querySelectorAll("nav button").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
+      if (name === "config" && !$("config-frame").src) $("config-frame").src = "/config";
+      if (name === "system") refreshSystem();
+      if (name === "home") refreshHome();
+      history.replaceState(null, "", "#" + name);
+    }
+    document.querySelectorAll("nav button").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
+
+    timer = setInterval(() => {
+      if (activeTab === "home") refreshHome();
+      else if (activeTab === "system") refreshSystem();
+    }, 1000);
+
+    refreshSystem();
+    showTab(["home", "config", "system"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "home");
+  </script>
+</body>
+
+</html>

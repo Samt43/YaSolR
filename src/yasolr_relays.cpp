@@ -3,7 +3,6 @@
  * Copyright (C) Mathieu Carbou
  */
 #include <yasolr.h>
-#include <yasolr_dashboard.h>
 
 Mycila::Router::Relay* relay1 = nullptr;
 Mycila::Router::Relay* relay2 = nullptr;

@@ -96,11 +96,7 @@
 #define YASOLR_ZC_EVENT_SHIFT_US             -150 // same as MYCILA_PULSE_ZC_SHIFT_US: ZC event will be fired 150us before real voltage zero-crossing
 #define YASOLR_RELAY_AUTO_SELECTION          "OFF,Output 1,Output 2,Any Output"
 
-#ifdef APP_MODEL_PRO
-  #define YASOLR_RELEASE_URL "https://github.com/mathieucarbou/YaSolR-Pro/releases/"
-#else
-  #define YASOLR_RELEASE_URL "https://github.com/mathieucarbou/YaSolR/releases/"
-#endif
+#define YASOLR_RELEASE_URL "https://github.com/mathieucarbou/YaSolR/releases/"
 
 // JSY Remote UDP communication
 // #define YASOLR_UDP_MSG_TYPE_JSY_DATA 0x01 // old json

@@ -3,7 +3,6 @@
  * Copyright (C) Mathieu Carbou
  */
 #include <yasolr.h>
-#include <yasolr_dashboard.h>
 
 #include <esp_partition.h>
 
@@ -15,49 +14,215 @@ extern const uint8_t logo_png_gz_start[] asm("_binary__pio_embed_logo_png_gz_sta
 extern const uint8_t logo_png_gz_end[] asm("_binary__pio_embed_logo_png_gz_end");
 extern const uint8_t logo_icon_png_gz_start[] asm("_binary__pio_embed_logo_icon_png_gz_start");
 extern const uint8_t logo_icon_png_gz_end[] asm("_binary__pio_embed_logo_icon_png_gz_end");
+extern const uint8_t index_html_gz_start[] asm("_binary__pio_embed_index_html_gz_start");
+extern const uint8_t index_html_gz_end[] asm("_binary__pio_embed_index_html_gz_end");
 extern const uint8_t config_html_gz_start[] asm("_binary__pio_embed_config_html_gz_start");
 extern const uint8_t config_html_gz_end[] asm("_binary__pio_embed_config_html_gz_end");
 
 AsyncWebServer webServer(80);
-ESPDash dashboard(webServer, "/dashboard", false);
 Mycila::ESPConnect espConnect(webServer);
-YaSolR::Website website;
 
-Mycila::Task dashboardInitTask("Init Dashboard", Mycila::Task::Type::ONCE, []() {
-  website.initCards();
-  website.updateCards();
-  dashboard.sendUpdates();
-});
+enum class SafeBootUpdateStatus {
+  IDLE,
+  UPDATING,
+  SUCCESS,
+  FAILED
+};
+static SafeBootUpdateStatus safeBootUpdateStatus = SafeBootUpdateStatus::IDLE;
+static std::string safeBootUpdateMessage;
 
-Mycila::Task dashboardUpdateTask("Dashboard", []() {
-  website.updateCards();
-  website.updateCharts();
-  if (website.realTimePIDEnabled()) {
-    website.updatePIDCharts(); // costly
+static void setSafeBootUpdateStatus(SafeBootUpdateStatus status, const char* msg) {
+  safeBootUpdateStatus = status;
+  safeBootUpdateMessage = msg;
+  if (status == SafeBootUpdateStatus::FAILED) {
+    ESP_LOGE(TAG, "SafeBoot Update: %s", msg);
+  } else if (status == SafeBootUpdateStatus::UPDATING) {
+    ESP_LOGW(TAG, "SafeBoot Update: %s", msg);
   } else {
-    website.updateWarnings(); // costly, do it only if real-time PID is disabled
+    ESP_LOGI(TAG, "SafeBoot Update: %s", msg);
   }
-  dashboard.sendUpdates();
-});
+}
+
+static void collectWarnings(JsonArray warnings) {
+  // mqtt
+  if (config.get<bool>(KEY_ENABLE_MQTT)) {
+    if (!mqtt || !mqtt->isEnabled()) {
+      warnings.add("MQTT not yet started (MQTT should start 10 seconds after boot)");
+    } else if (!mqtt->isConnected()) {
+      warnings.add("MQTT disconnected: more information in the logs!");
+    }
+  }
+
+  // pulse analyzer (ZCD)
+  if (pulseAnalyzer && pulseAnalyzer->isEnabled() && !pulseAnalyzer->isOnline()) {
+    warnings.add("Pulse Analyzer does not detect any Zero-Cross pulse!");
+  }
+
+  // grid source
+  if (grid.isUsing(Mycila::metric::Kind::UNKNOWN) && !grid.isUsing(Mycila::metric::Source::F1ATB_ESPNOW)) {
+    warnings.add("No grid source configured!");
+  }
+  if (grid.isUsing(Mycila::metric::Kind::MQTT)) {
+    if (config.isEmpty(KEY_GRID_POWER_MQTT_TOPIC) || config.isEmpty(KEY_GRID_VOLTAGE_MQTT_TOPIC)) {
+      warnings.add("MQTT topics for power/voltage not correctly set");
+    }
+  }
+
+  // jsy
+  for (size_t i = 0; i < 2; i++) {
+    const Mycila::metric::Kind kind = i == 0 ? Mycila::metric::Kind::JSY_SERIAL1 : Mycila::metric::Kind::JSY_SERIAL2;
+    if (grid.isUsing(kind) || output1.isUsing(kind) || output2.isUsing(kind)) {
+      if (!jsy[i] || !jsy[i]->isEnabled()) {
+        warnings.add(i == 0 ? "Unable to activate JSY (Serial1): configuration error!" : "Unable to activate JSY (Serial2): configuration error!");
+      } else if (!jsy[i]->isConnected()) {
+        warnings.add(i == 0 ? "JSY (Serial1) disconnected from grid!" : "JSY (Serial2) disconnected from grid!");
+      }
+    }
+  }
+
+  // victron
+  if (grid.isUsing(Mycila::metric::Kind::VICTRON)) {
+    if (!victron) {
+      warnings.add("Unable to activate Victron Modbus: configuration error!");
+    } else if (victron->hasError()) {
+      warnings.add("Victron communication error: more information in the logs!");
+    }
+  }
+
+  // fronius
+  if (grid.isUsing(Mycila::metric::Kind::FRONIUS)) {
+    if (!fronius) {
+      warnings.add("Unable to activate Fronius Modbus: configuration error!");
+    } else if (fronius->hasError()) {
+      warnings.add("Fronius communication error: more information in the logs!");
+    }
+  }
+
+  // pzem
+  if (output1.isUsing(Mycila::metric::Kind::PZEM)) {
+    if (!pzem[0] || !pzem[0]->isEnabled()) {
+      warnings.add("Unable to activate Output 1 PZEM: configuration error!");
+    } else if (pzem[0]->getDeviceAddress() != YASOLR_PZEM_ADDRESS_OUTPUT1) {
+      warnings.add("Output 1 PZEM has incorrect device address!");
+    } else if (!pzem[0]->isConnected()) {
+      warnings.add("Output 1 PZEM disconnected from grid!");
+    }
+  }
+  if (output2.isUsing(Mycila::metric::Kind::PZEM)) {
+    if (!pzem[1] || !pzem[1]->isEnabled()) {
+      warnings.add("Unable to activate Output 2 PZEM: configuration error!");
+    } else if (pzem[1]->getDeviceAddress() != YASOLR_PZEM_ADDRESS_OUTPUT2) {
+      warnings.add("Output 2 PZEM has incorrect device address!");
+    } else if (!pzem[1]->isConnected()) {
+      warnings.add("Output 2 PZEM disconnected from grid!");
+    }
+  }
+
+  // dimmers + resistance
+  if (!config.isEmpty(KEY_OUTPUT1_DIMMER)) {
+    if (!output1.isDimmerEnabled()) {
+      warnings.add("Unable to activate Output 1 Dimmer: configuration error!");
+    } else if (!output1.isDimmerOnline()) {
+      warnings.add("Output 1 Dimmer disconnected from grid!");
+    } else if (!output1.config.calibratedResistance) {
+      warnings.add("Output 1 Resistance not calibrated!");
+    }
+  }
+  if (!config.isEmpty(KEY_OUTPUT2_DIMMER)) {
+    if (!output2.isDimmerEnabled()) {
+      warnings.add("Unable to activate Output 2 Dimmer: configuration error!");
+    } else if (!output2.isDimmerOnline()) {
+      warnings.add("Output 2 Dimmer disconnected from grid!");
+    } else if (!output2.config.calibratedResistance) {
+      warnings.add("Output 2 Resistance not calibrated!");
+    }
+  }
+
+  // DS18
+  if (config.get<bool>(KEY_ENABLE_SYSTEM_DS18)) {
+    if (!ds18Sys || !ds18Sys->isEnabled()) {
+      warnings.add("Unable to activate System DS18: configuration error!");
+    } else if (ds18Sys->getLastTime() == 0) {
+      warnings.add("System DS18: waiting for data...");
+    } else if (ds18Sys->isExpired()) {
+      warnings.add("System DS18 communication error!");
+    }
+  }
+  if (config.get<bool>(KEY_ENABLE_OUTPUT1_DS18)) {
+    if (!ds18O1 || !ds18O1->isEnabled()) {
+      warnings.add("Unable to activate Output 1 DS18: configuration error!");
+    } else if (ds18O1->getLastTime() == 0) {
+      warnings.add("Output 1 DS18: waiting for data...");
+    } else if (ds18O1->isExpired()) {
+      warnings.add("Output 1 DS18 communication error!");
+    }
+  }
+  if (config.get<bool>(KEY_ENABLE_OUTPUT2_DS18)) {
+    if (!ds18O2 || !ds18O2->isEnabled()) {
+      warnings.add("Unable to activate Output 2 DS18: configuration error!");
+    } else if (ds18O2->getLastTime() == 0) {
+      warnings.add("Output 2 DS18: waiting for data...");
+    } else if (ds18O2->isExpired()) {
+      warnings.add("Output 2 DS18 communication error!");
+    }
+  }
+}
+
+static bool startCalibration(size_t outputIndex) {
+  if (router.isCalibrationRunning() || yasolr_is_boost_heat_controlling_outputs())
+    return false;
+
+  config.set<bool>(KEY_ENABLE_OUTPUT1_AUTO_BYPASS, false, false);
+  config.set<bool>(KEY_ENABLE_OUTPUT1_AUTO_DIMMER, false, false);
+  config.set<uint8_t>(KEY_OUTPUT1_DIMMER_LIMIT, static_cast<uint8_t>(100), false);
+  config.set<bool>(KEY_ENABLE_OUTPUT2_AUTO_BYPASS, false, false);
+  config.set<bool>(KEY_ENABLE_OUTPUT2_AUTO_DIMMER, false, false);
+  config.set<uint8_t>(KEY_OUTPUT2_DIMMER_LIMIT, static_cast<uint8_t>(100), false);
+
+  router.beginCalibration(outputIndex, [outputIndex]() {
+    if (outputIndex == 0)
+      config.set<float>(KEY_OUTPUT1_RESISTANCE, output1.config.calibratedResistance);
+    else if (outputIndex == 1)
+      config.set<float>(KEY_OUTPUT2_RESISTANCE, output2.config.calibratedResistance);
+  });
+
+  // because we set false to trigger events
+  if (mqttPublishConfigTask)
+    mqttPublishConfigTask->resume();
+  if (mqttPublishTask)
+    mqttPublishTask->requestEarlyRun();
+  return true;
+}
+
+static bool startPZEMPairing(size_t index) {
+  if (!pzemPairingTasks[index] || pzemPairingTasks[index]->running())
+    return false;
+  if (!pzemPairingTasks[index]->scheduled())
+    pzemPairingTasks[index]->resume();
+  return true;
+}
 
 void rewrites() {
   webServer.rewrite("/console/l/dark", "/logo");
   webServer.rewrite("/console/l/light", "/logo");
-  webServer.rewrite("/dash/assets/logo", "/logo");
-  webServer.rewrite("/dash/assets/logo/large", "/logo");
-  webServer.rewrite("/dash/assets/logo/mini", "/logo-icon");
-  webServer.rewrite("/dash/logo/dark", "/logo");
-  webServer.rewrite("/dash/logo/light", "/logo");
   webServer.rewrite("/ota/logo/dark", "/logo");
   webServer.rewrite("/ota/logo/light", "/logo");
   webServer.rewrite("/wsl/logo/dark", "/logo");
   webServer.rewrite("/wsl/logo/light", "/logo");
-  webServer.rewrite("/", "/dashboard").setFilter([](AsyncWebServerRequest* request) {
-    return espConnect.getState() != Mycila::ESPConnect::State::PORTAL_STARTED;
-  });
 }
 
 void routes() {
+  // do not shadow the captive portal when it is running
+  webServer
+    .on("/", HTTP_GET, [](AsyncWebServerRequest* request) {
+      AsyncWebServerResponse* response = request->beginResponse(200, "text/html", index_html_gz_start, index_html_gz_end - index_html_gz_start);
+      response->addHeader("Content-Encoding", "gzip");
+      request->send(response);
+    })
+    .setFilter([](AsyncWebServerRequest* request) {
+      return espConnect.getState() != Mycila::ESPConnect::State::PORTAL_STARTED;
+    });
+
   webServer.on("/logo-icon", HTTP_GET, [](AsyncWebServerRequest* request) {
     AsyncWebServerResponse* response = request->beginResponse(200, "image/png", logo_icon_png_gz_start, logo_icon_png_gz_end - logo_icon_png_gz_start);
     response->addHeader("Content-Encoding", "gzip");
@@ -263,10 +428,10 @@ void rest_api() {
       [](AsyncWebServerRequest* request) {
         if (request->_tempObject) {
           request->_tempObject = nullptr;
-          website.setSafeBootUpdateStatus("Update complete!", dash::Status::SUCCESS);
+          setSafeBootUpdateStatus(SafeBootUpdateStatus::SUCCESS, "Update complete!");
           request->send(200);
         } else {
-          request->send(400);
+          request->send(400, "text/plain", safeBootUpdateMessage.c_str());
         }
       },
       [](AsyncWebServerRequest* request, String filename, size_t index, uint8_t* data, size_t len, bool final) {
@@ -274,21 +439,21 @@ void rest_api() {
           const esp_partition_t* partition = esp_partition_find_first(esp_partition_type_t::ESP_PARTITION_TYPE_APP, esp_partition_subtype_t::ESP_PARTITION_SUBTYPE_APP_FACTORY, YASOLR_SAFEBOOT_PARTITION_NAME);
           if (partition) {
             ESP_LOGW(TAG, "Updating Safeboot recovery partition");
-            website.setSafeBootUpdateStatus("Updating...", dash::Status::WARNING);
+            setSafeBootUpdateStatus(SafeBootUpdateStatus::UPDATING, "Updating...");
             if (esp_partition_erase_range(partition, 0, partition->size) == ESP_OK) {
               ESP_LOGI(TAG, "Safeboot partition formatted");
               request->_tempObject = const_cast<void*>(reinterpret_cast<const void*>(partition));
             } else {
-              website.setSafeBootUpdateStatus("Failed to format partition. Update aborted.", dash::Status::DANGER);
+              setSafeBootUpdateStatus(SafeBootUpdateStatus::FAILED, "Failed to format partition. Update aborted.");
             }
           } else {
-            website.setSafeBootUpdateStatus("partition not found!", dash::Status::DANGER);
+            setSafeBootUpdateStatus(SafeBootUpdateStatus::FAILED, "partition not found!");
           }
         }
         if (len && request->_tempObject) {
           const esp_partition_t* partition = reinterpret_cast<const esp_partition_t*>(request->_tempObject);
           if (esp_partition_write_raw(partition, index, data, len) != ESP_OK) {
-            website.setSafeBootUpdateStatus("Failed writing recovery partition!", dash::Status::DANGER);
+            setSafeBootUpdateStatus(SafeBootUpdateStatus::FAILED, "Failed writing recovery partition!");
             request->_tempObject = nullptr;
           }
         }
@@ -306,7 +471,6 @@ void rest_api() {
           File serverCertFile = LittleFS.open(YASOLR_MQTT_SERVER_CERT_FILE, "r");
           ESP_LOGI(TAG, "Uploaded MQTT PEM server certificate:\n%s", serverCertFile.readString().c_str());
           serverCertFile.close();
-          dashboardInitTask.resume();
           request->send(response);
         }
       },
@@ -463,8 +627,20 @@ void rest_api() {
     request->send(response);
   });
 
-  // router relays
+  webServer.on("/api/f1atb/solar", HTTP_GET, [](AsyncWebServerRequest* request) {
+    AsyncJsonResponse* response = new AsyncJsonResponse();
+    JsonObject root = response->getRoot();
+#ifdef YASOLR_F1ATB_ESPNOW
+    Mycila::metric::Metrics metrics;
+    if (f1atbSolar.readMetrics(metrics))
+      Mycila::metric::Metrics::toJson(root, metrics);
+#endif
+    response->setLength();
+    request->send(response);
+  });
 
+  // router relays
+ 
   webServer.on("/api/router/relay1", HTTP_POST, [](AsyncWebServerRequest* request) {
     if (yasolr_is_boost_heat_controlling_outputs()) {
       request->send(409);
@@ -665,6 +841,61 @@ void rest_api() {
     request->send(response);
   });
 
+  webServer.on("/api/warnings", HTTP_GET, [](AsyncWebServerRequest* request) {
+    AsyncJsonResponse* response = new AsyncJsonResponse(true);
+    collectWarnings(response->getRoot().as<JsonArray>());
+    response->setLength();
+    request->send(response);
+  });
+
+  webServer.on("/api/router/output1/calibrate", HTTP_POST, [](AsyncWebServerRequest* request) {
+    request->send(startCalibration(0) ? 200 : 409);
+  });
+
+  webServer.on("/api/router/output2/calibrate", HTTP_POST, [](AsyncWebServerRequest* request) {
+    request->send(startCalibration(1) ? 200 : 409);
+  });
+
+  webServer.on("/api/router/output1/pzem-sync", HTTP_POST, [](AsyncWebServerRequest* request) {
+    request->send(startPZEMPairing(0) ? 200 : 409);
+  });
+
+  webServer.on("/api/router/output2/pzem-sync", HTTP_POST, [](AsyncWebServerRequest* request) {
+    request->send(startPZEMPairing(1) ? 200 : 409);
+  });
+
+  webServer.on("/api/system/energy-reset", HTTP_POST, [](AsyncWebServerRequest* request) {
+    if (jsy[0])
+      jsy[0]->resetEnergy();
+    if (jsy[1])
+      jsy[1]->resetEnergy();
+    if (pzem[0])
+      pzem[0]->resetEnergy();
+    if (pzem[1])
+      pzem[1]->resetEnergy();
+    request->send(200);
+  });
+
+  webServer.on("/api/config/mqttServerCertificate", HTTP_DELETE, [](AsyncWebServerRequest* request) {
+    if (LittleFS.exists(YASOLR_MQTT_SERVER_CERT_FILE) && LittleFS.remove(YASOLR_MQTT_SERVER_CERT_FILE)) {
+      ESP_LOGW(TAG, "MQTT server certificate deleted successfully!");
+      request->send(200);
+    } else {
+      request->send(404);
+    }
+  });
+
+  webServer.on("/api/safeboot/status", HTTP_GET, [](AsyncWebServerRequest* request) {
+    AsyncJsonResponse* response = new AsyncJsonResponse();
+    JsonObject root = response->getRoot();
+    root["state"] = safeBootUpdateStatus == SafeBootUpdateStatus::UPDATING ? "updating" : safeBootUpdateStatus == SafeBootUpdateStatus::SUCCESS ? "success"
+                                                                                       : safeBootUpdateStatus == SafeBootUpdateStatus::FAILED  ? "failed"
+                                                                                                                                               : "idle";
+    root["message"] = safeBootUpdateMessage;
+    response->setLength();
+    request->send(response);
+  });
+
   webServer.on("/api" YASOLR_LOG_FILE, HTTP_GET, [](AsyncWebServerRequest* request) {
     if (LittleFS.exists(YASOLR_LOG_FILE)) {
       LittleFS.open(YASOLR_LOG_FILE, "r");
@@ -713,47 +944,5 @@ void yasolr_init_web_server() {
   routes();
   rest_api();
 
-  // ESP-DASH
-
-#ifdef APP_MODEL_PRO
-  dashboard.setTitle(Mycila::AppInfo.nameModel.c_str());
-#endif
-  dashboard.onBeforeUpdate([](bool changes_only) {
-    if (!changes_only) {
-      ESP_LOGI(TAG, "Dashboard refresh requested!");
-      website.initCards();
-    }
-  });
-
-  // WebSerial
-
-#ifdef APP_MODEL_PRO
-  WebSerial.setID(Mycila::AppInfo.nameModelVersion.c_str());
-  WebSerial.setTitle((Mycila::AppInfo.nameModel + " Web Console").c_str());
-  WebSerial.setInput(false);
-#endif
   WebSerial.begin(&webServer, "/console");
-
-  // YaSolR
-
-  website.begin();
-
-  // Tasks
-
-  dashboardInitTask.setEnabledWhen([]() {
-    return espConnect.isConnected() && !dashboard.isAsyncAccessInProgress();
-  });
-
-  dashboardUpdateTask.setEnabledWhen([]() {
-    return espConnect.isConnected() && !dashboard.isAsyncAccessInProgress();
-  });
-  dashboardUpdateTask.setInterval(1000);
-
-  coreTaskManager.addTask(dashboardInitTask);
-  coreTaskManager.addTask(dashboardUpdateTask);
-
-  if (config.get<bool>(KEY_ENABLE_DEBUG)) {
-    dashboardUpdateTask.enableProfiling();
-    dashboardInitTask.enableProfiling();
-  }
 }

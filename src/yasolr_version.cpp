@@ -37,7 +37,6 @@ static Mycila::Task versionCheckTask("Version Check", []() {
           if (Mycila::AppInfo.latestVersion != latestVersion) {
             Mycila::AppInfo.latestVersion = std::move(latestVersion);
             ESP_LOGD(TAG, "Successfully read latest version from GitHub: %s", Mycila::AppInfo.latestVersion.c_str());
-            dashboardInitTask.resume();
           }
           if (Mycila::AppInfo.isOutdated()) {
             ESP_LOGW(TAG, "A new version of YaSolR is available: %s (current: %s)", Mycila::AppInfo.latestVersion.c_str(), Mycila::AppInfo.version.c_str());

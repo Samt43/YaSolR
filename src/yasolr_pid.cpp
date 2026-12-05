@@ -3,7 +3,6 @@
  * Copyright (C) Mathieu Carbou
  */
 #include <yasolr.h>
-#include <yasolr_dashboard.h>
 
 Mycila::PID pidController;
 
@@ -32,10 +31,6 @@ Mycila::Task pidTask("PID", []() {
       // Note: we do not reset the PID when grid power is positive to allow accumulation of errors reaching the output min value. This helps absorb big load changes such as EV charging which stops.
       // See for more info https://github.com/mathieucarbou/YaSolR/discussions/158.
       pidController.reset(0);
-    }
-
-    if (website.realTimePIDEnabled()) {
-      dashboardUpdateTask.requestEarlyRun();
     }
 
   } else {

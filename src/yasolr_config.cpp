@@ -18,7 +18,6 @@ static Mycila::Task reconfigureTask("Reconfigure", []() {
   auto fn = reconfigureQueue.front();
   reconfigureQueue.pop();
   fn();
-  dashboardInitTask.resume();
 });
 
 static void init_config() {
@@ -574,7 +573,6 @@ void yasolr_init_config() {
       });
     }
 
-    dashboardInitTask.resume();
     if (mqttPublishConfigTask)
       mqttPublishConfigTask->resume();
   });

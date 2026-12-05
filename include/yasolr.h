@@ -6,6 +6,8 @@
 
 #include <esp_log.h>
 
+#include <charconv>
+
 #include <AsyncJson.h>
 #include <AsyncUDP.h>
 #include <CRC.h>
@@ -49,21 +51,12 @@
   #include <MycilaTrial.h>
 #endif
 
-#ifdef APP_MODEL_PRO
-  #include <ESPDashPro.h>
-  #include <WebSerialPro.h>
-#else
-  #include <ESPDash.h>
-  #include <WebSerial.h>
-#endif
+#include <WebSerial.h>
 
 #include <yasolr_macros.h>
 
 // web server
 extern AsyncWebServer webServer;
-extern ESPDash dashboard;
-extern Mycila::Task dashboardInitTask;
-extern Mycila::Task dashboardUpdateTask;
 extern void yasolr_init_web_server();
 
 // Config

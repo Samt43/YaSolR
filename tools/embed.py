@@ -20,7 +20,7 @@ def critical(msg):
 
 os.makedirs(".pio/embed", exist_ok=True)
 
-for filename in ["config.html", "logo-icon.png", "logo.png"]:
+for filename in ["config.html", "index.html", "logo-icon.png", "logo.png"]:
     skip = False
 
     if os.path.isfile(".pio/embed/" + filename + ".timestamp"):
