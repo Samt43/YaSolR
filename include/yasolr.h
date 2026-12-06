@@ -76,6 +76,7 @@ extern Mycila::metric::MetricSupport f1atbSolar;
 extern Mycila::Grid grid;
 extern void yasolr_init_grid();
 extern float yasolr_frequency();
+extern float yasolr_zero_cross_frequency();
 
 // logging
 extern void yasolr_init_logging();

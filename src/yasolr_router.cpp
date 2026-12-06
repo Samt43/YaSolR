@@ -4,6 +4,7 @@
  */
 #include <yasolr.h>
 #include <yasolr_boost_schedule.h>
+#include <yasolr_zero_cross_frequency.h>
 
 #include <nvs.h>
 #include <freertos/semphr.h>
@@ -15,6 +16,8 @@ Mycila::Router::Output output2("Output 2", "output2");
 
 // ZCD
 Mycila::PulseAnalyzer* pulseAnalyzer = nullptr;
+static YaSolR::ZeroCrossFrequency zeroCrossFrequency;
+static portMUX_TYPE zeroCrossFrequencyMux = portMUX_INITIALIZER_UNLOCKED;
 
 // Internal dimmers
 static Mycila::Dimmer* dimmer1 = nullptr;
@@ -476,6 +479,37 @@ static Mycila::Relay* createBypassRelay(const char* keyType, const char* keyPin)
   }
 }
 
+static void ARDUINO_ISR_ATTR onZeroCrossEdge(Mycila::PulseAnalyzer::Event event, void*) {
+  if (event != Mycila::PulseAnalyzer::SIGNAL_RISING)
+    return;
+  const uint32_t now = micros();
+  portENTER_CRITICAL_ISR(&zeroCrossFrequencyMux);
+  zeroCrossFrequency.onRisingEdge(now);
+  portEXIT_CRITICAL_ISR(&zeroCrossFrequencyMux);
+}
+
+float yasolr_zero_cross_frequency() {
+  static constexpr float MICROS_PER_SECOND = 1000000.0f;
+  static constexpr float SHORT_PULSES_PER_CYCLE = 2.0f;
+  if (!pulseAnalyzer || !pulseAnalyzer->isOnline())
+    return 0;
+  const auto type = pulseAnalyzer->getType();
+  portENTER_CRITICAL(&zeroCrossFrequencyMux);
+  const uint32_t period = zeroCrossFrequency.period(micros());
+  portEXIT_CRITICAL(&zeroCrossFrequencyMux);
+  if (!period)
+    return 0;
+  switch (type) {
+    case Mycila::PulseAnalyzer::TYPE_SHORT:
+      return MICROS_PER_SECOND / (SHORT_PULSES_PER_CYCLE * period);
+    case Mycila::PulseAnalyzer::TYPE_SEMI_PERIOD:
+    case Mycila::PulseAnalyzer::TYPE_FULL_PERIOD:
+      return MICROS_PER_SECOND / period;
+    default:
+      return 0;
+  }
+}
+
 static void ARDUINO_ISR_ATTR onZeroCross(int16_t delayUntilZero, void* arg) {
 #ifdef YASOLR_F1ATB_ESPNOW
   Mycila::ThyristorDimmer::setZeroCrossReady(true);
@@ -493,7 +527,11 @@ static void configure_zcd() {
       Mycila::ThyristorDimmer::setZeroCrossReady(false);
 #endif
       pulseAnalyzer = new Mycila::PulseAnalyzer();
+      portENTER_CRITICAL(&zeroCrossFrequencyMux);
+      zeroCrossFrequency.reset();
+      portEXIT_CRITICAL(&zeroCrossFrequencyMux);
       pulseAnalyzer->setZeroCrossEventShift(YASOLR_ZC_EVENT_SHIFT_US);
+      pulseAnalyzer->onEdge(onZeroCrossEdge);
       pulseAnalyzer->onZeroCross(onZeroCross);
       pulseAnalyzer->begin(config.get<int8_t>(KEY_PIN_ZCD));
 

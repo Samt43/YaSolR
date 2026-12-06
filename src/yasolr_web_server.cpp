@@ -640,8 +640,9 @@ void rest_api() {
     Mycila::metric::Metrics metrics;
     grid.readMetrics(metrics);
     Mycila::metric::Metrics::toJson(root, metrics);
-    if (pulseAnalyzer && pulseAnalyzer->isOnline() && pulseAnalyzer->getNominalGridFrequency() > 0)
-      root["zero_cross_frequency"] = pulseAnalyzer->getNominalGridFrequency();
+    const float zeroCrossFrequency = yasolr_zero_cross_frequency();
+    if (zeroCrossFrequency > 0)
+      root["zero_cross_frequency"] = zeroCrossFrequency;
     else
       root["zero_cross_frequency"] = nullptr;
     response->setLength();

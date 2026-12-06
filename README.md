@@ -68,7 +68,9 @@ the main dial and routed arc shows F1ATB solar power, with a sun marker at its
 endpoint. Both are capped visually at 1500 W, with full values
 shown in labels that follow each arc's endpoint. Voltage and other electrical readings are in a separate
 Grid details card below the dial. The displayed frequency comes
-from the online zero-cross analyzer (`zero_cross_frequency` in `/api/grid`),
+from a continuously updated average of the online zero-cross sensor's rising-edge
+periods (`zero_cross_frequency` in `/api/grid`), accounting for half-cycle and
+full-cycle signals rather than using its nominal frequency,
 not the grid measurement source, and shows `-` when detection is unavailable.
 History is the second Overview widget and its chart fills the card, with grid, routed and available solar
 power in its legend, labelled watt and relative-second scales, and grid lines.
