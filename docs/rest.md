@@ -291,6 +291,8 @@ Boost Heat activates the configured output loads and standalone relays for the s
 The HTML configuration page provides the duration, daily schedule switch,
 and both windows, including the additional window 2 switch. Both windows
 can also be configured through REST or MQTT.
+The dashboard loads Configuration inline as a tab, without an iframe or a
+full-page navigation. `/config` remains available as a standalone page.
 
 ```bash
 # Start or stop Boost Heat

@@ -89,7 +89,6 @@
     @media (min-width: 1000px) { .gauge-card, .history-card { grid-column: span 2; } }
     .legend b { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; }
     a { color: var(--accent); }
-    iframe { width: 100%; height: 75vh; border: 0; background: var(--card); border-radius: 10px; }
   </style>
 </head>
 
@@ -196,7 +195,7 @@
     </section>
 
     <section id="config">
-      <iframe id="config-frame" title="Configuration"></iframe>
+      <div id="config-content"></div>
     </section>
 
     <section id="system">
@@ -656,11 +655,43 @@
 
     // ---- tabs ----
 
+    let configLoading = false, configLoaded = false;
+    async function loadConfig() {
+      if (configLoading || configLoaded) return;
+      configLoading = true;
+      const container = $("config-content");
+      container.textContent = "Loading configuration...";
+      try {
+        const response = await api("/config");
+        const configPage = new DOMParser().parseFromString(await response.text(), "text/html");
+        const content = configPage.querySelector(".config-page");
+        const style = configPage.querySelector("style");
+        const source = configPage.querySelector("script");
+        if (!content || !style || !source) throw new Error("Invalid configuration page");
+        const root = container.shadowRoot || container.attachShadow({ mode: "open" });
+        root.replaceChildren(style, content);
+        container.textContent = "";
+        if (typeof initYaSolRConfig !== "function") {
+          const script = document.createElement("script");
+          script.textContent = source.textContent;
+          document.head.appendChild(script);
+          script.remove();
+        }
+        await initYaSolRConfig(root);
+        configLoaded = true;
+      } catch (error) {
+        const root = container.shadowRoot || container;
+        root.textContent = "Unable to load configuration: " + error.message + ". Select Configuration to retry.";
+      } finally {
+        configLoading = false;
+      }
+    }
+
     function showTab(name) {
       activeTab = name;
       document.querySelectorAll("section").forEach((s) => s.classList.toggle("active", s.id === name));
       document.querySelectorAll("nav button").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
-      if (name === "config" && !$("config-frame").src) $("config-frame").src = "/config";
+      if (name === "config") loadConfig();
       if (name === "system") refreshSystem();
       if (name === "home") refreshHome();
       history.replaceState(null, "", "#" + name);

@@ -8,8 +8,10 @@
 </head>
 
 <body>
+  <main class="config-page">
   <img src="/logo" alt="YaSolR">
   <h1>YaSolR Configuration</h1>
+  <p class="overview-link"><a href="/">Back to overview</a></p>
   <table border="1" cellpadding="5px">
     <tr>
       <td>
@@ -56,21 +58,26 @@
       <th>Description</th>
     </tr>
   </table>
+  </main>
 </body>
 
 <style>
-  :root { color-scheme: light; --bg: #f3f5f8; --card: #fff; --fg: #1d2733; --muted: #526173; --line: #dde2e9; --input: #fff; --accent: #f59e0b; }
+  :root, :host { color-scheme: light; --bg: #f3f5f8; --card: #fff; --fg: #1d2733; --muted: #526173; --line: #dde2e9; --input: #fff; --accent: #f59e0b; }
   @media (prefers-color-scheme: dark) {
-    :root { color-scheme: dark; --bg: #11161c; --card: #1a222b; --fg: #e6ebf1; --muted: #a6b4c5; --line: #354150; --input: #111b26; }
+    :root, :host { color-scheme: dark; --bg: #11161c; --card: #1a222b; --fg: #e6ebf1; --muted: #a6b4c5; --line: #354150; --input: #111b26; }
   }
   * { box-sizing: border-box; }
-  body { margin: 0 auto; padding: 20px; max-width: 1100px; background: var(--bg); color: var(--fg); font: 15px/1.5 system-ui, sans-serif; }
-  body > img { height: 36px; width: auto; }
+  body { margin: 0; background: var(--bg); }
+  .config-page { margin: 0 auto; padding: 20px; max-width: 1100px; color: var(--fg); font: 15px/1.5 system-ui, sans-serif; }
+  .config-page > img { height: 36px; width: auto; }
+  :host .config-page { padding: 0; }
+  :host .config-page > img, :host .overview-link { display: none; }
   h1 { font-size: 24px; margin: 12px 0 20px; }
+  a { color: var(--accent); }
   table { width: 100%; border: 1px solid var(--line); border-radius: 10px; border-spacing: 0; overflow: hidden; background: var(--card); margin-bottom: 20px; }
-  body > table:first-of-type { display: block; padding: 12px; }
-  body > table:first-of-type tbody { display: flex; flex-wrap: wrap; gap: 10px; }
-  body > table:first-of-type td { border: 0; padding: 0; }
+  .config-page > table:first-of-type { display: block; padding: 12px; }
+  .config-page > table:first-of-type tbody { display: flex; flex-wrap: wrap; gap: 10px; }
+  .config-page > table:first-of-type td { border: 0; padding: 0; }
   form { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 0; }
   button { font: inherit; padding: 8px 14px; border: 1px solid var(--line); border-radius: 6px; color: var(--fg); background: var(--input); cursor: pointer; }
   button:hover { border-color: var(--accent); }
@@ -89,7 +96,7 @@
   input[type=file] { max-width: 100%; }
   input:focus-visible, select:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   @media (max-width: 640px) {
-    body { padding: 12px; }
+    .config-page { padding: 12px; }
     #config-table, #config-table tbody { display: block; }
     #config-table tr:first-child { display: none; }
     #config-table tr { display: flex; flex-direction: column; padding: 14px; border-bottom: 1px solid var(--line); gap: 8px; }
@@ -100,6 +107,7 @@
 </style>
 
 <script>
+  let configRoot = document;
   const supportedConfig = {
     admin_pwd: ["Admin password", "password"],
     ap_mode_enable: ["Stay in AP Mode", "switch"],
@@ -395,11 +403,11 @@
   };
 
   async function init() {
-    document
+    configRoot
       .getElementById("restore-form")
       .addEventListener("submit", function (event) {
         event.preventDefault();
-        const input = document.getElementById("restore-form-file");
+        const input = configRoot.getElementById("restore-form-file");
         if (input.files && input.files.length == 1) {
           const formData = new FormData();
           formData.append("file", input.files[0]);
@@ -414,7 +422,7 @@
         }
       });
 
-    document
+    configRoot
       .getElementById("restart-form")
       .addEventListener("submit", function (event) {
         event.preventDefault();
@@ -425,7 +433,7 @@
         });
       });
 
-      document
+      configRoot
       .getElementById("safeboot-form")
       .addEventListener("submit", function (event) {
         event.preventDefault();
@@ -436,7 +444,7 @@
         });
       });
 
-    document
+    configRoot
       .getElementById("reset-form")
       .addEventListener("submit", function (event) {
         event.preventDefault();
@@ -447,7 +455,7 @@
         });
       });
 
-    Promise.all([
+    return Promise.all([
       fetch("/api/config").then((resp) => resp.json()),
       fetch("/timezones").then((resp) => resp.json()),
       fetch("/api/grid-sources").then((resp) => {
@@ -460,7 +468,7 @@
         const config = json[0];
         const timezones = json[1];
         supportedConfig.grid_source[2] = json[2];
-        const table = document.getElementById("config-table");
+        const table = configRoot.getElementById("config-table");
         for (const k in config) {
           if (supportedConfig[k] == undefined) {
             console.error("Unsupported config key", k);
@@ -500,12 +508,17 @@
       })
       .catch((error) => {
         console.error(error);
-        const row = document.getElementById("config-table").insertRow(-1);
+        const row = configRoot.getElementById("config-table").insertRow(-1);
         row.insertCell(0).textContent = "Unable to load configuration: " + error.message;
       });
   }
 
-  window.addEventListener("DOMContentLoaded", init, false);
+  function initYaSolRConfig(root = document) {
+    configRoot = root;
+    return init();
+  }
+
+  window.addEventListener("DOMContentLoaded", () => initYaSolRConfig(), false);
 </script>
 
 </html>

@@ -6,7 +6,7 @@ const vm = require("node:vm");
 const html = fs.readFileSync(path.join(__dirname, "..", "embed", "config.html"), "utf8");
 const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 
-async function main() {
+async function main(inline = false) {
   const rows = [];
   const requests = [];
   const alerts = [];
@@ -78,12 +78,19 @@ async function main() {
     if (url === "/api/router") return { ok: true, json: async () => ({ boost_heat: { duration_hours: savedDuration } }) };
     throw new Error("Unexpected request: " + url);
   };
-  vm.runInNewContext(script, {
-    document, fetch, FormData, alert: (message) => alerts.push(message),
+  const context = vm.createContext({
+    document: inline ? { ...document, getElementById() { throw new Error("Inline controls must use their own root"); } } : document,
+    fetch, FormData, alert: (message) => alerts.push(message),
     window: { addEventListener(event, callback) { init = callback; } },
     console: { log() {}, error() {} },
+    previewRoot: document,
   });
-  await init();
+  vm.runInContext(script, context);
+  if (inline) {
+    await vm.runInContext("initYaSolRConfig(previewRoot)", context);
+  } else {
+    await init();
+  }
   await new Promise((resolve) => setImmediate(resolve));
 
   const input = (key) => rows.find((row) => row.cells[0].innerHTML === key).cells[1].firstElementChild;
@@ -182,7 +189,7 @@ async function main() {
   assert.match(alerts.at(-1), /must not overlap/);
 }
 
-main().catch((error) => {
+main().then(() => main(true)).catch((error) => {
   console.error(error);
   process.exitCode = 1;
 });
