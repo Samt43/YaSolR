@@ -62,6 +62,10 @@ extern void yasolr_init_web_server();
 // Config
 extern Mycila::config::Config config;
 extern void yasolr_init_config();
+extern bool yasolr_is_boost_schedule_key(const char* key);
+extern bool yasolr_lock_boost_schedule_config();
+extern void yasolr_unlock_boost_schedule_config();
+extern bool yasolr_validate_boost_schedule_updates(const std::map<const char*, Mycila::config::Value>& settings);
 
 // Network
 extern Mycila::ESPConnect espConnect;

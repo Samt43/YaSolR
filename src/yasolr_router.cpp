@@ -42,24 +42,39 @@ static BoostHeatState boostHeatState;
 static portMUX_TYPE boostHeatMux = portMUX_INITIALIZER_UNLOCKED;
 static nvs_handle_t boostScheduleStorage = 0;
 static SemaphoreHandle_t boostSchedulePersistenceMutex = nullptr;
-static uint32_t boostScheduleCancelledWindow = 0;
-static uint32_t boostScheduleRejectedWindow = 0;
-static constexpr uint32_t BOOST_SCHEDULE_CANCEL_PENDING = UINT32_MAX;
+static YaSolR::BoostScheduleCancellations boostScheduleCancellations;
+static uint32_t boostScheduleRejectedWindow[2] = {};
 
 static YaSolR::BoostScheduleWindow currentBoostScheduleWindow(time_t now) {
-  if (!config.get<bool>(KEY_BOOST_SCHEDULE_ENABLE))
+  if (!yasolr_lock_boost_schedule_config())
     return {};
-  return YaSolR::boostScheduleWindow(now, config.getString(KEY_BOOST_SCHEDULE_START), config.getString(KEY_BOOST_SCHEDULE_END));
+  const bool enabled = config.get<bool>(KEY_BOOST_SCHEDULE_ENABLE);
+  const bool enabled2 = config.get<bool>(KEY_BOOST_SCHEDULE2_ENABLE);
+  const std::string start1 = config.getString(KEY_BOOST_SCHEDULE_START);
+  const std::string end1 = config.getString(KEY_BOOST_SCHEDULE_END);
+  const std::string start2 = config.getString(KEY_BOOST_SCHEDULE2_START);
+  const std::string end2 = config.getString(KEY_BOOST_SCHEDULE2_END);
+  yasolr_unlock_boost_schedule_config();
+  return enabled ? YaSolR::boostScheduleWindows(now, start1.c_str(), end1.c_str(), start2.c_str(), end2.c_str(), enabled2)
+                 : YaSolR::BoostScheduleWindow{};
 }
 
 static YaSolR::BoostScheduleWindow currentBoostScheduleWindow() {
   return currentBoostScheduleWindow(Mycila::Time::getUnixTime());
 }
 
-static void persistBoostScheduleCancellation(uint32_t cancelled) {
+static size_t boostScheduleSlot(uint32_t window) {
+  return (window & YaSolR::BOOST_SCHEDULE_SECOND_WINDOW) ? 1 : 0;
+}
+
+static void persistBoostScheduleCancellation(const YaSolR::BoostScheduleCancellations& state) {
   if (!boostScheduleStorage)
     return;
-  esp_err_t result = nvs_set_u32(boostScheduleStorage, "cancel_day", cancelled);
+  esp_err_t result = nvs_set_u32(boostScheduleStorage, "cancel_day", state.first);
+  if (result == ESP_OK)
+    result = nvs_set_u32(boostScheduleStorage, "cancel2_day", state.second);
+  if (result == ESP_OK)
+    result = nvs_set_u32(boostScheduleStorage, "cancel_pending", state.pending ? 1 : 0);
   if (result == ESP_OK)
     result = nvs_commit(boostScheduleStorage);
   if (result != ESP_OK)
@@ -76,15 +91,16 @@ static void stopBoostHeat(bool suppressSchedule) {
   uint32_t cancelled = window.id;
   if (!cancelled && enabled && boostHeatState.active && boostHeatState.scheduled)
     cancelled = boostHeatState.scheduleWindow;
-  if (!cancelled && enabled && !now)
-    cancelled = BOOST_SCHEDULE_CANCEL_PENDING;
-  if (cancelled)
-    boostScheduleCancelledWindow = cancelled;
+  boostScheduleCancellations.cancel(cancelled);
+  const bool pending = !cancelled && enabled && !now;
+  if (pending)
+    boostScheduleCancellations.pending = true;
+  const YaSolR::BoostScheduleCancellations cancellations = boostScheduleCancellations;
   boostHeatState.active = false;
   portEXIT_CRITICAL(&boostHeatMux);
 
-  if (cancelled)
-    persistBoostScheduleCancellation(cancelled);
+  if (cancelled || pending)
+    persistBoostScheduleCancellation(cancellations);
   if (boostSchedulePersistenceMutex)
     xSemaphoreGive(boostSchedulePersistenceMutex);
 }
@@ -171,7 +187,7 @@ static bool startBoostHeat(bool scheduled, uint32_t windowId) {
   bool started = false;
   portENTER_CRITICAL(&boostHeatMux);
   if (!boostHeatState.active && !boostHeatState.applied &&
-      (!scheduled || boostScheduleCancelledWindow != windowId)) {
+      (!scheduled || !boostScheduleCancellations.contains(windowId))) {
     boostHeatState = state;
     started = true;
   }
@@ -186,13 +202,14 @@ static void updateBoostHeatSchedule() {
   if (boostSchedulePersistenceMutex)
     xSemaphoreTake(boostSchedulePersistenceMutex, portMAX_DELAY);
   portENTER_CRITICAL(&boostHeatMux);
-  if (now && boostScheduleCancelledWindow == BOOST_SCHEDULE_CANCEL_PENDING) {
-    boostScheduleCancelledWindow = window.id;
+  if (now && boostScheduleCancellations.pending) {
+    boostScheduleCancellations.resolve(window.id);
     resolvedPending = true;
   }
+  const YaSolR::BoostScheduleCancellations cancellations = boostScheduleCancellations;
   portEXIT_CRITICAL(&boostHeatMux);
   if (resolvedPending)
-    persistBoostScheduleCancellation(window.id);
+    persistBoostScheduleCancellation(cancellations);
   if (boostSchedulePersistenceMutex)
     xSemaphoreGive(boostSchedulePersistenceMutex);
   const BoostHeatState state = getBoostHeatState();
@@ -205,13 +222,14 @@ static void updateBoostHeatSchedule() {
     return;
 
   portENTER_CRITICAL(&boostHeatMux);
-  const bool cancelled = boostScheduleCancelledWindow == window.id;
+  const size_t slot = boostScheduleSlot(window.id);
+  const bool cancelled = boostScheduleCancellations.contains(window.id);
   portEXIT_CRITICAL(&boostHeatMux);
-  if (!cancelled && boostScheduleRejectedWindow != window.id) {
+  if (!cancelled && boostScheduleRejectedWindow[slot] != window.id) {
     if (startBoostHeat(true, window.id)) {
       ESP_LOGI(TAG, "Scheduled Boost Heat started");
     } else if (!yasolr_is_boost_heat_controlling_outputs()) {
-      boostScheduleRejectedWindow = window.id;
+      boostScheduleRejectedWindow[slot] = window.id;
       ESP_LOGW(TAG, "Scheduled Boost Heat start rejected; it will not retry in this window");
     }
   }
@@ -692,11 +710,25 @@ void yasolr_init_router() {
 
   boostSchedulePersistenceMutex = xSemaphoreCreateMutex();
   esp_err_t storageResult = boostSchedulePersistenceMutex ? nvs_open("boost_schedule", NVS_READWRITE, &boostScheduleStorage) : ESP_ERR_NO_MEM;
+  uint32_t first = 0;
+  uint32_t second = 0;
   if (storageResult == ESP_OK) {
-    storageResult = nvs_get_u32(boostScheduleStorage, "cancel_day", &boostScheduleCancelledWindow);
+    storageResult = nvs_get_u32(boostScheduleStorage, "cancel_day", &first);
     if (storageResult == ESP_ERR_NVS_NOT_FOUND)
       storageResult = ESP_OK;
   }
+  if (storageResult == ESP_OK) {
+    storageResult = nvs_get_u32(boostScheduleStorage, "cancel2_day", &second);
+    if (storageResult == ESP_ERR_NVS_NOT_FOUND)
+      storageResult = ESP_OK;
+  }
+  uint32_t pending = 0;
+  if (storageResult == ESP_OK) {
+    storageResult = nvs_get_u32(boostScheduleStorage, "cancel_pending", &pending);
+    if (storageResult == ESP_ERR_NVS_NOT_FOUND)
+      storageResult = ESP_OK;
+  }
+  boostScheduleCancellations = YaSolR::BoostScheduleCancellations::fromStored(first, second, pending != 0);
   if (storageResult != ESP_OK) {
     ESP_LOGE(TAG, "Boost Heat scheduling disabled: cannot read cancellation state: %s", esp_err_to_name(storageResult));
     if (boostScheduleStorage)

@@ -103,9 +103,12 @@
   const supportedConfig = {
     admin_pwd: ["Admin password", "password"],
     ap_mode_enable: ["Stay in AP Mode", "switch"],
-    bh_end: ["Boost Heat End Time (HH:mm)", "time"],
-    bh_sched_enable: ["Boost Heat Daily Schedule", "switch"],
-    bh_start: ["Boost Heat Start Time (HH:mm)", "time"],
+    bh_end: ["Boost Heat Window 1 End Time (HH:mm)", "time"],
+    bh_sched_enable: ["Boost Heat Daily Schedule (both windows)", "switch"],
+    bh_start: ["Boost Heat Window 1 Start Time (HH:mm)", "time"],
+    bh2_enable: ["Boost Heat Window 2 (requires daily schedule)", "switch"],
+    bh2_start: ["Boost Heat Window 2 Start Time (HH:mm)", "time"],
+    bh2_end: ["Boost Heat Window 2 End Time (HH:mm)", "time"],
     boost_duration: ["Boost Heat Duration (hours, 1-24)", "boostDuration"],
     dbg_boot_enable: ["Enable Debug Logging during next Boot", "switch"],
     debug_enable: ["Enable Debug Logging", "switch"],
@@ -232,6 +235,9 @@
     bh_sched_enable: "enabled",
     bh_start: "start",
     bh_end: "end",
+    bh2_enable: "enabled2",
+    bh2_start: "start2",
+    bh2_end: "end2",
   };
 
   async function onBoostInputChange(input, key) {

@@ -167,17 +167,23 @@ static void subscribe() {
     const std::size_t start = topic.rfind("/", end - 1);
     const Mycila::config::Key* key = config.key(topic.substr(start + 1, end - start - 1).c_str());
     if (key != nullptr) {
-      const bool scheduleKey = strcmp(key->name, KEY_BOOST_SCHEDULE_START) == 0 ||
-                               strcmp(key->name, KEY_BOOST_SCHEDULE_END) == 0 ||
-                               strcmp(key->name, KEY_BOOST_SCHEDULE_ENABLE) == 0;
-      if (strcmp(key->name, KEY_BOOST_SCHEDULE_ENABLE) == 0 && payload != YASOLR_TRUE && payload != YASOLR_FALSE) {
+      const bool scheduleKey = yasolr_is_boost_schedule_key(key->name);
+      if ((strcmp(key->name, KEY_BOOST_SCHEDULE_ENABLE) == 0 || strcmp(key->name, KEY_BOOST_SCHEDULE2_ENABLE) == 0) &&
+          payload != YASOLR_TRUE && payload != YASOLR_FALSE) {
         ESP_LOGW(TAG, "Invalid Boost Heat schedule enable command");
         mqttPublishConfigTask->resume();
         return;
       }
       std::optional<Mycila::config::Value> converted = Mycila::config::Value::fromString(std::string(payload).c_str(), key->defaultValue);
       if (converted.has_value()) {
+        if (scheduleKey && !yasolr_lock_boost_schedule_config()) {
+          ESP_LOGE(TAG, "Boost Heat schedule configuration unavailable");
+          mqttPublishConfigTask->resume();
+          return;
+        }
         const auto result = config.set(key->name, std::move(converted.value()));
+        if (scheduleKey)
+          yasolr_unlock_boost_schedule_config();
         if (scheduleKey && !result) {
           ESP_LOGW(TAG, "Rejected Boost Heat schedule setting %s", key->name);
           mqttPublishConfigTask->resume();
@@ -543,6 +549,9 @@ static void haDiscovery() {
   haDiscovery->publish<Mycila::HA::Switch>("boost_schedule", "Boost Heat Daily Schedule", "~/config/" KEY_BOOST_SCHEDULE_ENABLE "/set", "~/config/" KEY_BOOST_SCHEDULE_ENABLE, YASOLR_TRUE, YASOLR_FALSE, "mdi:calendar-clock", Mycila::HA::Category::CONFIG);
   haDiscovery->publish<Mycila::HA::Text>("boost_schedule_start", "Boost Heat Start Time", "~/config/" KEY_BOOST_SCHEDULE_START "/set", "~/config/" KEY_BOOST_SCHEDULE_START, "^([01][0-9]|2[0-3]):[0-5][0-9]$", "mdi:clock-start", Mycila::HA::Category::CONFIG);
   haDiscovery->publish<Mycila::HA::Text>("boost_schedule_end", "Boost Heat End Time", "~/config/" KEY_BOOST_SCHEDULE_END "/set", "~/config/" KEY_BOOST_SCHEDULE_END, "^([01][0-9]|2[0-3]):[0-5][0-9]$", "mdi:clock-end", Mycila::HA::Category::CONFIG);
+  haDiscovery->publish<Mycila::HA::Switch>("boost_schedule2", "Boost Heat Second Window", "~/config/" KEY_BOOST_SCHEDULE2_ENABLE "/set", "~/config/" KEY_BOOST_SCHEDULE2_ENABLE, YASOLR_TRUE, YASOLR_FALSE, "mdi:calendar-clock", Mycila::HA::Category::CONFIG);
+  haDiscovery->publish<Mycila::HA::Text>("boost_schedule2_start", "Boost Heat Second Start Time", "~/config/" KEY_BOOST_SCHEDULE2_START "/set", "~/config/" KEY_BOOST_SCHEDULE2_START, "^([01][0-9]|2[0-3]):[0-5][0-9]$", "mdi:clock-start", Mycila::HA::Category::CONFIG);
+  haDiscovery->publish<Mycila::HA::Text>("boost_schedule2_end", "Boost Heat Second End Time", "~/config/" KEY_BOOST_SCHEDULE2_END "/set", "~/config/" KEY_BOOST_SCHEDULE2_END, "^([01][0-9]|2[0-3]):[0-5][0-9]$", "mdi:clock-end", Mycila::HA::Category::CONFIG);
   yield();
 
   // SENSORS

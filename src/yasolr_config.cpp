@@ -5,6 +5,7 @@
 #include <yasolr.h>
 #include <yasolr_boost_schedule.h>
 
+#include <freertos/semphr.h>
 #include <functional>
 #include <queue>
 #include <string>
@@ -12,6 +13,66 @@
 static Mycila::config::NVS storage;
 Mycila::config::Config config(storage);
 static Mycila::config::Migration migration(config);
+static SemaphoreHandle_t boostScheduleConfigMutex = nullptr;
+
+bool yasolr_is_boost_schedule_key(const char* key) {
+  return strcmp(key, KEY_BOOST_SCHEDULE_ENABLE) == 0 ||
+         strcmp(key, KEY_BOOST_SCHEDULE_START) == 0 ||
+         strcmp(key, KEY_BOOST_SCHEDULE_END) == 0 ||
+         strcmp(key, KEY_BOOST_SCHEDULE2_ENABLE) == 0 ||
+         strcmp(key, KEY_BOOST_SCHEDULE2_START) == 0 ||
+         strcmp(key, KEY_BOOST_SCHEDULE2_END) == 0;
+}
+
+bool yasolr_lock_boost_schedule_config() {
+  return boostScheduleConfigMutex && xSemaphoreTake(boostScheduleConfigMutex, portMAX_DELAY) == pdTRUE;
+}
+
+void yasolr_unlock_boost_schedule_config() {
+  xSemaphoreGive(boostScheduleConfigMutex);
+}
+
+struct BoostScheduleSettings {
+  std::string start1 = config.getString(KEY_BOOST_SCHEDULE_START);
+  std::string end1 = config.getString(KEY_BOOST_SCHEDULE_END);
+  std::string start2 = config.getString(KEY_BOOST_SCHEDULE2_START);
+  std::string end2 = config.getString(KEY_BOOST_SCHEDULE2_END);
+  bool enabled2 = config.get<bool>(KEY_BOOST_SCHEDULE2_ENABLE);
+
+  bool valid() const {
+    return YaSolR::boostScheduleValid(start1.c_str(), end1.c_str(), start2.c_str(), end2.c_str(), enabled2);
+  }
+
+  bool apply(const char* key, const Mycila::config::Value& value) {
+    if (strcmp(key, KEY_BOOST_SCHEDULE_START) == 0) start1 = value.as<const char*>();
+    else if (strcmp(key, KEY_BOOST_SCHEDULE_END) == 0) end1 = value.as<const char*>();
+    else if (strcmp(key, KEY_BOOST_SCHEDULE2_START) == 0) start2 = value.as<const char*>();
+    else if (strcmp(key, KEY_BOOST_SCHEDULE2_END) == 0) end2 = value.as<const char*>();
+    else if (strcmp(key, KEY_BOOST_SCHEDULE2_ENABLE) == 0) enabled2 = value.as<bool>();
+    return valid();
+  }
+};
+
+bool yasolr_validate_boost_schedule_updates(const std::map<const char*, Mycila::config::Value>& settings) {
+  BoostScheduleSettings schedule;
+  for (bool enableKeys : {false, true}) {
+    for (const auto& key : config.keys()) {
+      const auto it = settings.find(key.name);
+      if (key.isEnableKey() == enableKeys && it != settings.end() &&
+          yasolr_is_boost_schedule_key(key.name) && !schedule.apply(key.name, it->second))
+        return false;
+    }
+  }
+  return true;
+}
+
+static bool validateBoostSchedule(const char* key, const Mycila::config::Value& value) {
+  BoostScheduleSettings schedule;
+  if (schedule.apply(key, value))
+    return true;
+  ESP_LOGW(TAG, "Invalid Boost Heat schedule: times must be distinct and enabled windows must not overlap");
+  return false;
+}
 
 static std::queue<std::function<void()>> reconfigureQueue;
 static Mycila::Task reconfigureTask("Reconfigure", []() {
@@ -44,20 +105,11 @@ static void init_config() {
     return hours >= 1 && hours <= 24;
   });
   config.configure(KEY_BOOST_SCHEDULE_ENABLE, false);
-  config.configure(KEY_BOOST_SCHEDULE_START, "22:00", [](const char*, const Mycila::config::Value& value) {
-    const int minutes = YaSolR::boostScheduleMinutes(value.as<const char*>());
-    const bool valid = minutes >= 0 && minutes != YaSolR::boostScheduleMinutes(config.getString(KEY_BOOST_SCHEDULE_END));
-    if (!valid)
-      ESP_LOGW(TAG, "Boost Heat schedule start must be a valid HH:MM different from the end");
-    return valid;
-  });
-  config.configure(KEY_BOOST_SCHEDULE_END, "02:00", [](const char*, const Mycila::config::Value& value) {
-    const int minutes = YaSolR::boostScheduleMinutes(value.as<const char*>());
-    const bool valid = minutes >= 0 && minutes != YaSolR::boostScheduleMinutes(config.getString(KEY_BOOST_SCHEDULE_START));
-    if (!valid)
-      ESP_LOGW(TAG, "Boost Heat schedule end must be a valid HH:MM different from the start");
-    return valid;
-  });
+  config.configure(KEY_BOOST_SCHEDULE_START, "22:00", validateBoostSchedule);
+  config.configure(KEY_BOOST_SCHEDULE_END, "02:00", validateBoostSchedule);
+  config.configure(KEY_BOOST_SCHEDULE2_ENABLE, false, validateBoostSchedule);
+  config.configure(KEY_BOOST_SCHEDULE2_START, "06:00", validateBoostSchedule);
+  config.configure(KEY_BOOST_SCHEDULE2_END, "08:00", validateBoostSchedule);
   config.configure(KEY_FRONIUS_MODBUS_PORT, static_cast<uint16_t>(502));
   config.configure(KEY_FRONIUS_MODBUS_SERVER);
   config.configure(KEY_GRID_FREQUENCY, static_cast<uint8_t>(0));
@@ -266,9 +318,14 @@ static void migrate_old_keys() {
 void yasolr_init_config() {
   ESP_LOGI(TAG, "Configuring %s", Mycila::AppInfo.nameModelVersion.c_str());
 
+  boostScheduleConfigMutex = xSemaphoreCreateMutex();
+  if (!boostScheduleConfigMutex)
+    ESP_LOGE(TAG, "Boost Heat scheduling disabled: cannot create configuration mutex");
   init_config();
   migrate_old_keys();
   config.begin("YASOLR", true);
+  if (!BoostScheduleSettings{}.valid())
+    ESP_LOGE(TAG, "Boost Heat scheduling disabled: stored schedule is invalid or overlapping");
 
   config.listen([]() {
     ESP_LOGI(TAG, "Configuration restored!");

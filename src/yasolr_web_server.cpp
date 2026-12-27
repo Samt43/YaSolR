@@ -6,6 +6,9 @@
 
 #include <esp_partition.h>
 
+#include <cerrno>
+#include <cstdlib>
+#include <cstring>
 #include <map>
 #include <memory>
 #include <string>
@@ -30,6 +33,58 @@ enum class SafeBootUpdateStatus {
 };
 static SafeBootUpdateStatus safeBootUpdateStatus = SafeBootUpdateStatus::IDLE;
 static std::string safeBootUpdateMessage;
+
+using ConfigValues = std::map<const char*, Mycila::config::Value>;
+
+static bool parseConfigBackup(const char* data, ConfigValues& settings) {
+  for (const char* start = data; *start;) {
+    const char* end = start + strcspn(start, "\r\n");
+    std::string line(start, end - start);
+    start = end;
+    if (*start == '\r')
+      ++start;
+    if (*start == '\n')
+      ++start;
+    const size_t separator = line.find('=');
+    if (separator == std::string::npos)
+      continue;
+    const auto* key = config.key(line.substr(0, separator).c_str());
+    if (!key)
+      continue;
+    const std::string text = line.substr(separator + 1);
+    if ((strcmp(key->name, KEY_BOOST_SCHEDULE_ENABLE) == 0 || strcmp(key->name, KEY_BOOST_SCHEDULE2_ENABLE) == 0) &&
+        text != YASOLR_TRUE && text != YASOLR_FALSE)
+      return false;
+    auto value = Mycila::config::Value::fromString(text.c_str(), key->defaultValue);
+    if (!value || settings.find(key->name) != settings.end())
+      return false;
+    settings.emplace(key->name, std::move(*value));
+  }
+  return true;
+}
+
+static bool scheduleValuesMatch(const ConfigValues& settings) {
+  for (const auto& [key, value] : settings)
+    if (yasolr_is_boost_schedule_key(key) && config.get(key) != value)
+      return false;
+  return true;
+}
+
+static bool collectScheduleValues(const std::map<const char*, std::string>& settings, ConfigValues& values) {
+  for (const auto& [name, text] : settings) {
+    if (!yasolr_is_boost_schedule_key(name))
+      continue;
+    const auto* key = config.key(name);
+    if ((strcmp(name, KEY_BOOST_SCHEDULE_ENABLE) == 0 || strcmp(name, KEY_BOOST_SCHEDULE2_ENABLE) == 0) &&
+        text != YASOLR_TRUE && text != YASOLR_FALSE)
+      return false;
+    auto value = Mycila::config::Value::fromString(text.c_str(), key->defaultValue);
+    if (!value)
+      return false;
+    values.emplace(key->name, std::move(*value));
+  }
+  return true;
+}
 
 static void setSafeBootUpdateStatus(SafeBootUpdateStatus status, const char* msg) {
   safeBootUpdateStatus = status;
@@ -371,6 +426,58 @@ void rest_api() {
     request->send(response);
   });
 
+  webServer.on("/api/diagnostics", HTTP_GET, [](AsyncWebServerRequest* request) {
+    AsyncJsonResponse* response = new AsyncJsonResponse();
+    JsonObject root = response->getRoot();
+    pidController.toJson(root["pid"].to<JsonObject>());
+    Mycila::System::toJson(root["system"].to<JsonObject>());
+    Mycila::TaskMonitor.toJson(root["system"]["stack"].to<JsonObject>());
+    JsonObject tasks = root["system"]["task"].to<JsonObject>();
+    coreTaskManager.toJson(tasks[coreTaskManager.name()].to<JsonObject>());
+    if (jsyTaskManager)
+      jsyTaskManager->toJson(tasks[jsyTaskManager->name()].to<JsonObject>());
+    unsafeTaskManager.toJson(tasks[unsafeTaskManager.name()].to<JsonObject>());
+    grid.toJson(root["grid"].to<JsonObject>());
+    if (pulseAnalyzer)
+      pulseAnalyzer->toJson(root["pulse_analyzer"].to<JsonObject>());
+    if (relay1)
+      relay1->toJson(root["relay1"].to<JsonObject>());
+    if (relay2)
+      relay2->toJson(root["relay2"].to<JsonObject>());
+    const float voltage = grid.getVoltage().value_or(NAN);
+    output1.toJson(root["outputs"]["output1"].to<JsonObject>(), voltage);
+    output2.toJson(root["outputs"]["output2"].to<JsonObject>(), voltage);
+    if (ds18Sys)
+      ds18Sys->toJson(root["system"]["ds18"].to<JsonObject>());
+    if (ds18O1)
+      ds18O1->toJson(root["outputs"]["output1"]["ds18"].to<JsonObject>());
+    if (ds18O2)
+      ds18O2->toJson(root["outputs"]["output2"]["ds18"].to<JsonObject>());
+    if (pzem[0])
+      pzem[0]->toJson(root["outputs"]["output1"]["pzem"].to<JsonObject>());
+    if (pzem[1])
+      pzem[1]->toJson(root["outputs"]["output2"]["pzem"].to<JsonObject>());
+    if (jsy[0])
+      jsy[0]->toJson(root["jsy"]["serial1"].to<JsonObject>());
+    if (jsy[1])
+      jsy[1]->toJson(root["jsy"]["serial2"].to<JsonObject>());
+    JsonObject pins = root["pins"].to<JsonObject>();
+    for (const auto& key : config.keys()) {
+      if (std::strncmp(key.name, "pin_", 4) != 0)
+        continue;
+      const int pin = config.get<int8_t>(key.name);
+      JsonObject entry = pins[key.name].to<JsonObject>();
+      entry["pin"] = pin;
+      entry["valid_input"] = pin >= 0 && pin < 64 && GPIO_IS_VALID_GPIO(pin);
+      entry["valid_output"] = pin >= 0 && pin < 64 && GPIO_IS_VALID_OUTPUT_GPIO(pin);
+    }
+#ifdef YASOLR_F1ATB_ESPNOW
+    root["reserved_f1atb_led"] = 2;
+#endif
+    response->setLength();
+    request->send(response);
+  });
+
   // config
 
   webServer.on("/api/config/backup", HTTP_GET, [](AsyncWebServerRequest* request) {
@@ -401,10 +508,32 @@ void rest_api() {
           request->send(400, "text/plain", "No config file uploaded");
         } else {
           StreamString* buffer = reinterpret_cast<StreamString*>(request->_tempObject);
-          config.restore((*buffer).c_str());
+          ConfigValues settings;
+          const bool parsed = parseConfigBackup((*buffer).c_str(), settings);
           delete buffer;
           request->_tempObject = nullptr;
-          request->send(200, "text/plain", "OK");
+          if (!parsed) {
+            request->send(400, "text/plain", "Invalid configuration backup");
+            return;
+          }
+          if (!yasolr_lock_boost_schedule_config()) {
+            request->send(503, "text/plain", "Boost Heat schedule configuration unavailable");
+            return;
+          }
+          if (!yasolr_validate_boost_schedule_updates(settings)) {
+            yasolr_unlock_boost_schedule_config();
+            request->send(400, "text/plain", "Restore would create an invalid or overlapping Boost Heat schedule; adjust the schedule first");
+            return;
+          }
+          config.restore(settings);
+          const bool saved = scheduleValuesMatch(settings);
+          yasolr_unlock_boost_schedule_config();
+          if (!saved) {
+            ESP_LOGE(TAG, "Configuration restore did not save all Boost Heat schedule settings");
+            request->send(500, "text/plain", "Configuration restore was incomplete");
+          } else {
+            request->send(200, "text/plain", "OK");
+          }
         }
       },
       [](AsyncWebServerRequest* request, String filename, size_t index, uint8_t* data, size_t len, bool final) {
@@ -493,9 +622,30 @@ void rest_api() {
           settings[keyRef] = p->value().c_str();
       }
     }
-    if (settings.size())
+    ConfigValues schedule;
+    if (!collectScheduleValues(settings, schedule)) {
+      request->send(400, "text/plain", "Invalid Boost Heat schedule setting");
+      return;
+    }
+    if (!yasolr_lock_boost_schedule_config()) {
+      request->send(503, "text/plain", "Boost Heat schedule configuration unavailable");
+      return;
+    }
+    if (!yasolr_validate_boost_schedule_updates(schedule)) {
+      yasolr_unlock_boost_schedule_config();
+      request->send(400, "text/plain", "Invalid or overlapping Boost Heat schedule");
+      return;
+    }
+    if (!settings.empty())
       config.set(settings);
-    request->send(200);
+    const bool saved = scheduleValuesMatch(schedule);
+    yasolr_unlock_boost_schedule_config();
+    if (!saved) {
+      ESP_LOGE(TAG, "Failed to save Boost Heat schedule settings");
+      request->send(500, "text/plain", "Failed to save Boost Heat schedule");
+    } else {
+      request->send(200);
+    }
   });
 
   webServer.on("/api/grid-sources", HTTP_GET, [](AsyncWebServerRequest* request) {
@@ -506,19 +656,46 @@ void rest_api() {
     const size_t pcount = request->params();
     if (pcount) {
       std::map<const char*, std::string> settings;
+      std::vector<const char*> resets;
       for (size_t i = 0; i < pcount; i++) {
         const AsyncWebParameter* p = request->getParam(i);
         const char* keyRef = config.keyRef(p->name().c_str());
         if (keyRef) {
           if (p->value().isEmpty()) {
-            config.unset(keyRef);
+            if (yasolr_is_boost_schedule_key(keyRef))
+              settings[keyRef] = config.key(keyRef)->defaultValue.toString();
+            else
+              resets.push_back(keyRef);
           } else {
             settings[keyRef] = p->value().c_str();
           }
         }
       }
-      if (settings.size())
+      ConfigValues schedule;
+      if (!collectScheduleValues(settings, schedule)) {
+        request->send(400, "text/plain", "Invalid Boost Heat schedule setting");
+        return;
+      }
+      if (!yasolr_lock_boost_schedule_config()) {
+        request->send(503, "text/plain", "Boost Heat schedule configuration unavailable");
+        return;
+      }
+      if (!yasolr_validate_boost_schedule_updates(schedule)) {
+        yasolr_unlock_boost_schedule_config();
+        request->send(400, "text/plain", "Invalid or overlapping Boost Heat schedule");
+        return;
+      }
+      for (const char* key : resets)
+        config.unset(key);
+      if (!settings.empty())
         config.set(settings);
+      const bool saved = scheduleValuesMatch(schedule);
+      yasolr_unlock_boost_schedule_config();
+      if (!saved) {
+        ESP_LOGE(TAG, "Failed to save Boost Heat schedule settings");
+        request->send(500, "text/plain", "Failed to save Boost Heat schedule");
+        return;
+      }
     }
 
     AsyncJsonResponse* response = new AsyncJsonResponse(false);
@@ -632,6 +809,38 @@ void rest_api() {
     }
     response->setLength();
     request->send(response);
+  });
+
+  webServer.on("/api/time", HTTP_POST, [](AsyncWebServerRequest* request) {
+    if (!request->hasParam("timestamp", true)) {
+      request->send(400, "text/plain", "Missing timestamp");
+      return;
+    }
+    const String value = request->getParam("timestamp", true)->value();
+    if (value.isEmpty()) {
+      request->send(400, "text/plain", "Invalid timestamp");
+      return;
+    }
+    for (size_t i = 0; i < value.length(); i++) {
+      if (value[i] < '0' || value[i] > '9') {
+        request->send(400, "text/plain", "Invalid timestamp");
+        return;
+      }
+    }
+    errno = 0;
+    char* end = nullptr;
+    const unsigned long long seconds = std::strtoull(value.c_str(), &end, 10);
+    if (errno == ERANGE || *end != '\0' || seconds < 946684800ULL || seconds > 4102444800ULL) {
+      request->send(400, "text/plain", "Timestamp out of range");
+      return;
+    }
+    timeval tv = {};
+    tv.tv_sec = static_cast<time_t>(seconds);
+    if (!Mycila::NTP.sync(tv)) {
+      request->send(500, "text/plain", "Unable to synchronize time");
+      return;
+    }
+    request->send(200);
   });
 
   webServer.on("/api/grid", HTTP_GET, [](AsyncWebServerRequest* request) {
@@ -765,28 +974,40 @@ void rest_api() {
     const bool hasEnabled = request->hasParam("enabled", true);
     const bool hasStart = request->hasParam("start", true);
     const bool hasEnd = request->hasParam("end", true);
-    if (static_cast<int>(hasEnabled) + static_cast<int>(hasStart) + static_cast<int>(hasEnd) != 1) {
-      request->send(400, "text/plain", "Specify exactly one of enabled, start, or end");
+    const bool hasEnabled2 = request->hasParam("enabled2", true);
+    const bool hasStart2 = request->hasParam("start2", true);
+    const bool hasEnd2 = request->hasParam("end2", true);
+    if (static_cast<int>(hasEnabled) + static_cast<int>(hasStart) + static_cast<int>(hasEnd) +
+        static_cast<int>(hasEnabled2) + static_cast<int>(hasStart2) + static_cast<int>(hasEnd2) != 1) {
+      request->send(400, "text/plain", "Specify exactly one schedule setting");
       return;
     }
 
     Mycila::config::Result result = Mycila::config::Status::ERR_INVALID_VALUE;
-    if (hasEnabled) {
-      const String value = request->getParam("enabled", true)->value();
+    if (!yasolr_lock_boost_schedule_config()) {
+      request->send(503, "text/plain", "Boost Heat schedule configuration unavailable");
+      return;
+    }
+    if (hasEnabled || hasEnabled2) {
+      const String value = request->getParam(hasEnabled ? "enabled" : "enabled2", true)->value();
       if (value != YASOLR_TRUE && value != YASOLR_FALSE) {
+        yasolr_unlock_boost_schedule_config();
         request->send(400, "text/plain", "enabled must be true or false");
         return;
       }
-      result = config.set<bool>(KEY_BOOST_SCHEDULE_ENABLE, value == YASOLR_TRUE);
+      result = config.set<bool>(hasEnabled ? KEY_BOOST_SCHEDULE_ENABLE : KEY_BOOST_SCHEDULE2_ENABLE, value == YASOLR_TRUE);
     } else {
-      const char* key = hasStart ? KEY_BOOST_SCHEDULE_START : KEY_BOOST_SCHEDULE_END;
-      result = config.setString(key, request->getParam(hasStart ? "start" : "end", true)->value().c_str());
+      const char* key = hasStart ? KEY_BOOST_SCHEDULE_START : hasEnd ? KEY_BOOST_SCHEDULE_END :
+                        hasStart2 ? KEY_BOOST_SCHEDULE2_START : KEY_BOOST_SCHEDULE2_END;
+      const char* field = hasStart ? "start" : hasEnd ? "end" : hasStart2 ? "start2" : "end2";
+      result = config.setString(key, request->getParam(field, true)->value().c_str());
     }
+    yasolr_unlock_boost_schedule_config();
 
     if (result)
       request->send(200);
     else if (result == Mycila::config::Status::ERR_INVALID_VALUE)
-      request->send(400, "text/plain", "Invalid schedule: use distinct HH:MM times");
+      request->send(400, "text/plain", "Invalid schedule: use distinct HH:MM times and non-overlapping windows");
     else
       request->send(500, "text/plain", "Failed to save Boost Heat schedule");
   });
@@ -819,13 +1040,26 @@ void rest_api() {
     root["boost_heat"]["active"] = yasolr_is_boost_heat_active();
     root["boost_heat"]["remaining_seconds"] = yasolr_boost_heat_remaining_seconds();
     root["boost_heat"]["duration_hours"] = config.get<uint8_t>(KEY_BOOST_HEAT_DURATION);
+    if (!yasolr_lock_boost_schedule_config()) {
+      delete response;
+      request->send(503, "text/plain", "Boost Heat schedule configuration unavailable");
+      return;
+    }
     root["boost_heat"]["schedule_enabled"] = config.get<bool>(KEY_BOOST_SCHEDULE_ENABLE);
     root["boost_heat"]["schedule_start"] = config.getString(KEY_BOOST_SCHEDULE_START);
     root["boost_heat"]["schedule_end"] = config.getString(KEY_BOOST_SCHEDULE_END);
-    if (relay1)
+    root["boost_heat"]["schedule2_enabled"] = config.get<bool>(KEY_BOOST_SCHEDULE2_ENABLE);
+    root["boost_heat"]["schedule2_start"] = config.getString(KEY_BOOST_SCHEDULE2_START);
+    root["boost_heat"]["schedule2_end"] = config.getString(KEY_BOOST_SCHEDULE2_END);
+    yasolr_unlock_boost_schedule_config();
+    if (relay1) {
       root["relay1"] = YASOLR_STATE(relay1->isOn());
-    if (relay2)
+      root["relay1_auto"] = relay1->isAutoRelayEnabled();
+    }
+    if (relay2) {
       root["relay2"] = YASOLR_STATE(relay2->isOn());
+      root["relay2_auto"] = relay2->isAutoRelayEnabled();
+    }
     if (ds18Sys) {
       std::optional<float> temperature = ds18Sys->getTemperature();
       if (temperature.has_value())
@@ -847,6 +1081,11 @@ void rest_api() {
       JsonObject json = root[output->getMqttName()].to<JsonObject>();
       json["state"] = output->getStateName();
       json["bypass"] = YASOLR_STATE(output->isBypassOn());
+      json["manual_bypass"] = output->isManualBypassEnabled();
+      json["auto_bypass"] = output->isAutoBypassEnabled();
+      json["auto_dimmer"] = output->config.autoDimmer;
+      json["bypass_available"] = output->isBypassRelayEnabled() || output->isDimmerOnline();
+      json["dimmer_available"] = output->isDimmerOnline();
       json["dimmer"] = YASOLR_STATE(output->isDimmerOn());
       json["consuming"] = output->getConsumingStateName();
       json["duty_cycle"] = output->getDimmerDutyCycle() * 100.0f;
@@ -857,6 +1096,12 @@ void rest_api() {
       Mycila::metric::Metrics outputMetrics;
       output->getRoutedMetrics(outputMetrics, gridVoltage.value_or(NAN));
       Mycila::metric::Metrics::toJson(json["metrics"].to<JsonObject>(), outputMetrics);
+      float harmonics[11];
+      if (output->computeHarmonics(harmonics, 11)) {
+        JsonArray values = json["harmonics"].to<JsonArray>();
+        for (float harmonic : harmonics)
+          values.add(std::isfinite(harmonic) ? harmonic : NAN);
+      }
     }
 
     response->setLength();

@@ -12,15 +12,64 @@ namespace YaSolR {
     uint32_t remainingSeconds = 0;
   };
 
-  inline int boostScheduleMinutes(const char* value) {
-    if (!value || strlen(value) != 5 || value[2] != ':' ||
-        value[0] < '0' || value[0] > '9' || value[1] < '0' || value[1] > '9' ||
-        value[3] < '0' || value[3] > '9' || value[4] < '0' || value[4] > '9')
+  constexpr int boostScheduleMinutes(const char* value) {
+    if (!value || value[0] < '0' || value[0] > '9' || value[1] < '0' || value[1] > '9' ||
+        value[2] != ':' || value[3] < '0' || value[3] > '9' ||
+        value[4] < '0' || value[4] > '9' || value[5] != '\0')
       return -1;
     const int hours = (value[0] - '0') * 10 + value[1] - '0';
     const int minutes = (value[3] - '0') * 10 + value[4] - '0';
     return hours < 24 && minutes < 60 ? hours * 60 + minutes : -1;
   }
+
+  constexpr bool boostScheduleValid(const char* start1, const char* end1,
+                                    const char* start2, const char* end2, bool enabled2) {
+    const int a = boostScheduleMinutes(start1);
+    const int b = boostScheduleMinutes(end1);
+    const int c = boostScheduleMinutes(start2);
+    const int d = boostScheduleMinutes(end2);
+    if (a < 0 || b < 0 || c < 0 || d < 0 || a == b || c == d)
+      return false;
+    if (!enabled2)
+      return true;
+    const int firstLength = (b - a + 1440) % 1440;
+    const int secondLength = (d - c + 1440) % 1440;
+    const int secondOffset = (c - a + 1440) % 1440;
+    return secondOffset >= firstLength && secondOffset + secondLength <= 1440;
+  }
+
+  constexpr uint32_t BOOST_SCHEDULE_SECOND_WINDOW = 0x80000000UL;
+
+  struct BoostScheduleCancellations {
+    uint32_t first = 0;
+    uint32_t second = 0;
+    bool pending = false;
+
+    static constexpr BoostScheduleCancellations fromStored(uint32_t first, uint32_t second, bool pending) {
+      return first == UINT32_MAX ? BoostScheduleCancellations{0, second, true}
+                                 : BoostScheduleCancellations{first, second, pending};
+    }
+
+    constexpr void cancel(uint32_t window) {
+      if (!window)
+        return;
+      if (window & BOOST_SCHEDULE_SECOND_WINDOW)
+        second = window;
+      else
+        first = window;
+    }
+
+    constexpr bool contains(uint32_t window) const {
+      return window && ((window & BOOST_SCHEDULE_SECOND_WINDOW) ? second : first) == window;
+    }
+
+    constexpr void resolve(uint32_t window) {
+      if (pending) {
+        cancel(window);
+        pending = false;
+      }
+    }
+  };
 
   inline bool boostScheduleLocalTime(time_t value, tm& result) {
 #ifdef _WIN32
@@ -87,6 +136,7 @@ namespace YaSolR {
         if (!afterGap || candidate < afterGap)
           afterGap = candidate;
       }
+
     }
 
     if (!endTimestamp && afterGap) {
@@ -113,5 +163,18 @@ namespace YaSolR {
 
     return {static_cast<uint32_t>((startDay.tm_year + 1900) * 512 + startDay.tm_yday + 1),
             static_cast<uint32_t>(endTimestamp - now)};
+  }
+
+  inline BoostScheduleWindow boostScheduleWindows(time_t now, const char* start1, const char* end1,
+                                                   const char* start2, const char* end2, bool enabled2) {
+    if (!boostScheduleValid(start1, end1, start2, end2, enabled2))
+      return {};
+    BoostScheduleWindow window = boostScheduleWindow(now, start1, end1);
+    if (!window.id && enabled2) {
+      window = boostScheduleWindow(now, start2, end2);
+      if (window.id)
+        window.id |= BOOST_SCHEDULE_SECOND_WINDOW;
+    }
+    return window;
   }
 }

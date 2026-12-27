@@ -12,9 +12,13 @@ async function main() {
   const alerts = [];
   let init;
   let rejectSchedule = false;
+  let scheduleError = "Invalid schedule: use distinct HH:MM times";
   let discardDuration = false;
   let savedDuration = 4;
-  const config = { boost_duration: "4", bh_sched_enable: false, bh_start: "22:00", bh_end: "02:00" };
+  const config = {
+    boost_duration: "4", bh_sched_enable: false, bh_start: "22:00", bh_end: "02:00",
+    bh2_enable: false, bh2_start: "06:00", bh2_end: "08:00",
+  };
   const table = {
     insertRow() {
       const row = { cells: [], insertCell() {
@@ -23,6 +27,7 @@ async function main() {
           appendChild(child) { this.children.push(child); },
           setAttribute() {},
           get firstElementChild() { return this.children[0]; },
+          querySelector() { return this.children[0]; },
         };
         this.cells.push(cell);
         return cell;
@@ -63,7 +68,7 @@ async function main() {
     if (options) {
       requests.push({ url, values: options.body.values });
       if (url === "/api/router/boost-heat/schedule" && rejectSchedule)
-        return { ok: false, text: async () => "Invalid schedule: use distinct HH:MM times" };
+        return { ok: false, text: async () => scheduleError };
       if (url === "/api/config" && !discardDuration) savedDuration = Number(options.body.values.boost_duration);
       return { ok: true };
     }
@@ -132,6 +137,49 @@ async function main() {
   enabled.checked = false;
   await change(enabled);
   assert.equal(requests.at(-1).values.enabled, "false");
+
+  const start2 = input("bh2_start");
+  const end2 = input("bh2_end");
+  const enabled2 = input("bh2_enable");
+  assert.equal(start2.type, "time");
+  assert.equal(end2.type, "time");
+  assert.equal(enabled2.type, "checkbox");
+  assert.equal(start2.value, "06:00");
+  assert.equal(end2.value, "08:00");
+  assert.equal(enabled2.checked, false);
+
+  for (const [element, field, value] of [[start2, "start2", "07:00"], [end2, "end2", "09:00"]]) {
+    element.value = value;
+    await change(element);
+    assert.equal(requests.at(-1).url, "/api/router/boost-heat/schedule");
+    assert.deepEqual(requests.at(-1).values, { [field]: value });
+    assert.equal(element.dataset.savedValue, value);
+    assert.equal(element.disabled, false);
+  }
+  enabled2.checked = true;
+  await change(enabled2);
+  assert.deepEqual(requests.at(-1).values, { enabled2: "true" });
+
+  scheduleError = "Invalid schedule: enabled windows must not overlap";
+  rejectSchedule = true;
+  start2.value = "23:00";
+  await change(start2);
+  assert.equal(start2.value, "07:00");
+  assert.equal(start2.dataset.savedValue, "07:00");
+  assert.equal(start2.disabled, false);
+  assert.match(alerts.at(-1), /must not overlap/);
+
+  rejectSchedule = false;
+  enabled2.checked = false;
+  await change(enabled2);
+  assert.deepEqual(requests.at(-1).values, { enabled2: "false" });
+  rejectSchedule = true;
+  enabled2.checked = true;
+  await change(enabled2);
+  assert.equal(enabled2.checked, false);
+  assert.equal(enabled2.dataset.savedValue, "false");
+  assert.equal(enabled2.disabled, false);
+  assert.match(alerts.at(-1), /must not overlap/);
 }
 
 main().catch((error) => {

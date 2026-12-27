@@ -177,9 +177,45 @@ curl -X GET http://<esp-ip>/api/grid
 }
 ```
 
+## `/api/diagnostics`
+
+Returns PID configuration, runtime and statistics, system and task diagnostics,
+grid and output details, GPIO chip capabilities, and diagnostics for available
+meters, relays and sensors. Optional objects are omitted when their hardware is
+unavailable. The `pins` object maps configuration keys to `pin`, `valid_input`
+and `valid_output`; these flags do not validate board wiring or flash use.
+
+```bash
+curl -X GET http://<esp-ip>/api/diagnostics
+```
+
+## `/api/time`
+
+GET returns the local time as `{"local":"HH:MM:SS"}` or `{"local":null}`
+when the clock is unavailable. POST accepts an integer Unix timestamp in UTC
+seconds, from 2000-01-01 through 2100-01-01 inclusive.
+
+```bash
+curl -X GET http://<esp-ip>/api/time
+curl -X POST -F "timestamp=1735689600" http://<esp-ip>/api/time
+```
+
+Missing or invalid timestamps return 400; synchronization failure returns 500.
+Setting the clock can activate scheduled heating. Clients should obtain
+confirmation before synchronizing with the browser clock.
+
 ## `/api/router`
 
 Show the router information and allows to control the relays, dimmers and bypass
+
+Each output includes `auto_dimmer`, `auto_bypass`, `manual_bypass`,
+`dimmer_available`, and `bypass_available` booleans. Bypass can be available
+through an online dimmer even without a bypass relay. `harmonics`, when
+available, contains odd-harmonic levels starting at H1, expressed as
+percentages of the fundamental. Currents derived from RMS current and the
+available spectrum are estimates, not measurements.
+Standalone relay automatic modes are reported as `relay1_auto` and
+`relay2_auto`.
 
 ```bash
 curl -X GET http://<esp-ip>/api/router
@@ -194,7 +230,10 @@ curl -X GET http://<esp-ip>/api/router
     "duration_hours": 4,
     "schedule_enabled": false,
     "schedule_start": "22:00",
-    "schedule_end": "02:00"
+    "schedule_end": "02:00",
+    "schedule2_enabled": false,
+    "schedule2_start": "06:00",
+    "schedule2_end": "08:00"
   },
   "relay1": "off",
   "relay2": "off",
@@ -249,7 +288,9 @@ curl -X GET http://<esp-ip>/api/router
 
 Boost Heat activates the configured output loads and standalone relays for the saved duration. The duration is configured with `boost_duration` (1–24 hours, default 4). It can run without grid/F1ATB measurements; an independent hardware over-temperature cutoff is required. Configured local temperature limits are enforced whenever readings are available; missing local temperature readings do not block Boost Heat. Outputs with a bypass relay can use it without zero-cross. A dimmer that requires zero-cross remains off if synchronization is unavailable, including when automatic control resumes; dimmer types that do not require zero-cross can still run. Normal router control endpoints return `409` while Boost Heat is active.
 
-The configuration page provides the duration, daily schedule switch, and start and end times. The dashboard retains the Boost Heat and schedule switches.
+The HTML configuration page provides the duration, daily schedule switch,
+and both windows, including the additional window 2 switch. Both windows
+can also be configured through REST or MQTT.
 
 ```bash
 # Start or stop Boost Heat
@@ -257,7 +298,9 @@ curl -X POST -F "state=on" http://<esp-ip>/api/router/boost-heat
 curl -X POST -F "state=off" http://<esp-ip>/api/router/boost-heat
 ```
 
-The optional daily Boost Heat schedule uses the configured local timezone and requires a valid synchronized clock. It supports overnight windows and resumes on boot during a window. Scheduled boosts end at the configured end time; manual boosts retain their duration. Manual OFF and safety stops suppress the current window, including across a reboot. If a scheduled start is rejected, it is not retried during that window.
+The optional daily Boost Heat schedule uses the configured local timezone and requires a valid synchronized clock. It supports two windows, repeated every day, including overnight windows. The daily schedule switch controls both windows; window 2 has an additional switch and is disabled by default. Existing window 1 settings and cancellations are retained on upgrade. Enabled windows must not overlap, including across midnight, but one may start exactly when the other ends.
+
+Scheduled boosts resume on boot during a window and end at its configured end time; manual boosts retain their duration. Manual OFF and safety stops suppress only the current window, including across a reboot. If a scheduled start is rejected, it is not retried during that window.
 
 Configure one setting per request. Times must be distinct and use `HH:MM` (00:00–23:59):
 
@@ -265,7 +308,12 @@ Configure one setting per request. Times must be distinct and use `HH:MM` (00:00
 curl -X POST -F "start=22:00" http://<esp-ip>/api/router/boost-heat/schedule
 curl -X POST -F "end=02:00" http://<esp-ip>/api/router/boost-heat/schedule
 curl -X POST -F "enabled=true" http://<esp-ip>/api/router/boost-heat/schedule
+curl -X POST -F "start2=06:00" http://<esp-ip>/api/router/boost-heat/schedule
+curl -X POST -F "end2=08:00" http://<esp-ip>/api/router/boost-heat/schedule
+curl -X POST -F "enabled2=true" http://<esp-ip>/api/router/boost-heat/schedule
 ```
+
+Schedule writes through the generic configuration API, MQTT and configuration restore also reject invalid times and overlapping enabled windows. Disable window 2 before editing if an intermediate setting would overlap. A restore that would pass through an invalid schedule is rejected before applying any settings; adjust the current schedule first and retry. Schedule storage failures are reported, but a failed restore may have partially applied settings.
 
 ```bash
 # Change relay state for a specific duration (duration is optional)

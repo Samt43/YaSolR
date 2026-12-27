@@ -373,6 +373,9 @@ namespace Mycila {
           bool isAutoBypassEnabled() const {
             return config.autoBypass;
           }
+          bool isManualBypassEnabled() const {
+            return _manualBypassEnabled;
+          }
           bool isBypassOn() const {
             return _autoBypassEnabled || _manualBypassEnabled;
           }

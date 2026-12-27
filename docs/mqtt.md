@@ -155,10 +155,13 @@ boost_heat/remaining_seconds = seconds remaining
 # Configure the duration in hours (1-24)
 <prefix>/config/boost_duration/set = [1, 24]
 
-# Daily schedule (local time, HH:MM; start and end must differ)
+# Daily schedule (local time, HH:MM; windows must not overlap)
 <prefix>/config/bh_sched_enable/set = "true" | "false"
 <prefix>/config/bh_start/set = "22:00"
 <prefix>/config/bh_end/set = "02:00"
+<prefix>/config/bh2_enable/set = "true" | "false"
+<prefix>/config/bh2_start/set = "06:00"
+<prefix>/config/bh2_end/set = "08:00"
 ```
 
 Home Assistant exposes a Boost Heat switch, a remaining-time sensor, a duration number, and daily schedule settings. See the [REST documentation](./rest.md) for schedule behavior.

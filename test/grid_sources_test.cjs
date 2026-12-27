@@ -12,7 +12,7 @@ async function render(sources, ok = true, apMode = false) {
   const table = {
     insertRow() {
       const row = { cells: [], insertCell() {
-        const cell = { children: [], appendChild(child) { this.children.push(child); }, setAttribute() {} };
+        const cell = { children: [], appendChild(child) { this.children.push(child); }, setAttribute() {}, querySelector() { return this.children[0]; } };
         this.cells.push(cell);
         return cell;
       } };
