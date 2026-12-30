@@ -8,6 +8,8 @@
 #endif
 
 #ifdef YASOLR_F1ATB_ESPNOW
+static constexpr uint8_t f1atbChannel = 11;
+
 static Mycila::Task f1atbNetworkTask("F1ATB Network", []() {
   static Mycila::ESPConnect::State previous = Mycila::ESPConnect::State::NETWORK_DISABLED;
   static bool receiverReady = false;
@@ -28,18 +30,18 @@ static Mycila::Task f1atbNetworkTask("F1ATB Network", []() {
     return;
   if ((state == Mycila::ESPConnect::State::PORTAL_STARTED ||
        state == Mycila::ESPConnect::State::AP_STARTED) &&
-      WiFi.status() != WL_CONNECTED && WiFi.scanComplete() != WIFI_SCAN_RUNNING && channel != 3) {
-    const esp_err_t result = esp_wifi_set_channel(3, WIFI_SECOND_CHAN_NONE);
+      WiFi.status() != WL_CONNECTED && WiFi.scanComplete() != WIFI_SCAN_RUNNING && channel != f1atbChannel) {
+    const esp_err_t result = esp_wifi_set_channel(f1atbChannel, WIFI_SECOND_CHAN_NONE);
     if (result != ESP_OK) {
       if (!channelWarning)
-        ESP_LOGW(TAG, "Unable to set F1ATB channel 3: %s; retrying", esp_err_to_name(result));
+        ESP_LOGW(TAG, "Unable to set F1ATB channel %u: %s; retrying", f1atbChannel, esp_err_to_name(result));
       channelWarning = true;
     } else {
       channelWarning = false;
-      ESP_LOGI(TAG, "F1ATB radio set to channel 3");
+      ESP_LOGI(TAG, "F1ATB radio set to channel %u", f1atbChannel);
     }
-  } else if (state == Mycila::ESPConnect::State::NETWORK_CONNECTED && channel != 3 && !channelWarning) {
-    ESP_LOGW(TAG, "WiFi uses channel %u; F1ATB ESP-NOW requires channel 3", channel);
+  } else if (state == Mycila::ESPConnect::State::NETWORK_CONNECTED && channel != f1atbChannel && !channelWarning) {
+    ESP_LOGW(TAG, "WiFi uses channel %u; F1ATB ESP-NOW defaults to channel %u", channel, f1atbChannel);
     channelWarning = true;
   }
   if (!receiverReady)
@@ -105,9 +107,9 @@ void yasolr_init_network() {
   espConnectConfig.ipConfig.dns.fromString(config.getString(KEY_NET_DNS));
 #ifdef YASOLR_F1ATB_ESPNOW
   WiFi.onEvent([](arduino_event_id_t) {
-    const esp_err_t result = esp_wifi_set_channel(3, WIFI_SECOND_CHAN_NONE);
+    const esp_err_t result = esp_wifi_set_channel(f1atbChannel, WIFI_SECOND_CHAN_NONE);
     if (result != ESP_OK)
-      ESP_LOGW(TAG, "Unable to set initial F1ATB channel 3: %s", esp_err_to_name(result));
+      ESP_LOGW(TAG, "Unable to set initial F1ATB channel %u: %s", f1atbChannel, esp_err_to_name(result));
   }, ARDUINO_EVENT_WIFI_STA_START);
 #endif
   espConnect.setAutoRestart(true);
