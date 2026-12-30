@@ -721,10 +721,7 @@ void rest_api() {
     request->send(200);
   });
 
-  webServer.on("/api/system", HTTP_GET, [](AsyncWebServerRequest* request) {
-    AsyncJsonResponse* response = new AsyncJsonResponse();
-    JsonObject root = response->getRoot();
-
+  static const auto collectSystem = [](JsonObject root) {
     root["app"]["manufacturer"] = Mycila::AppInfo.manufacturer;
     root["app"]["model"] = Mycila::AppInfo.model;
     root["app"]["name"] = Mycila::AppInfo.name;
@@ -787,16 +784,18 @@ void rest_api() {
 
     if (shellyLnmTask)
       root["shelly_lnm"]["msg_rate"] = yasolr_shelly_lnm_message_rate();
+  };
 
+  webServer.on("/api/system", HTTP_GET, [](AsyncWebServerRequest* request) {
+    AsyncJsonResponse* response = new AsyncJsonResponse();
+    collectSystem(response->getRoot());
     response->setLength();
     request->send(response);
   });
 
   // grid
 
-  webServer.on("/api/time", HTTP_GET, [](AsyncWebServerRequest* request) {
-    AsyncJsonResponse* response = new AsyncJsonResponse();
-    JsonObject root = response->getRoot();
+  static const auto collectTime = [](JsonObject root) {
     const time_t now = Mycila::Time::getUnixTime();
     if (now) {
       struct tm timeInfo;
@@ -807,6 +806,11 @@ void rest_api() {
     } else {
       root["local"] = nullptr;
     }
+  };
+
+  webServer.on("/api/time", HTTP_GET, [](AsyncWebServerRequest* request) {
+    AsyncJsonResponse* response = new AsyncJsonResponse();
+    collectTime(response->getRoot());
     response->setLength();
     request->send(response);
   });
@@ -843,9 +847,7 @@ void rest_api() {
     request->send(200);
   });
 
-  webServer.on("/api/grid", HTTP_GET, [](AsyncWebServerRequest* request) {
-    AsyncJsonResponse* response = new AsyncJsonResponse();
-    JsonObject root = response->getRoot();
+  static const auto collectGrid = [](JsonObject root) {
     Mycila::metric::Metrics metrics;
     grid.readMetrics(metrics);
     Mycila::metric::Metrics::toJson(root, metrics);
@@ -854,18 +856,26 @@ void rest_api() {
       root["zero_cross_frequency"] = zeroCrossFrequency;
     else
       root["zero_cross_frequency"] = nullptr;
+  };
+
+  webServer.on("/api/grid", HTTP_GET, [](AsyncWebServerRequest* request) {
+    AsyncJsonResponse* response = new AsyncJsonResponse();
+    collectGrid(response->getRoot());
     response->setLength();
     request->send(response);
   });
 
-  webServer.on("/api/f1atb/solar", HTTP_GET, [](AsyncWebServerRequest* request) {
-    AsyncJsonResponse* response = new AsyncJsonResponse();
-    JsonObject root = response->getRoot();
+  static const auto collectSolar = [](JsonObject root) {
 #ifdef YASOLR_F1ATB_ESPNOW
     Mycila::metric::Metrics metrics;
     if (f1atbSolar.readMetrics(metrics))
       Mycila::metric::Metrics::toJson(root, metrics);
 #endif
+  };
+
+  webServer.on("/api/f1atb/solar", HTTP_GET, [](AsyncWebServerRequest* request) {
+    AsyncJsonResponse* response = new AsyncJsonResponse();
+    collectSolar(response->getRoot());
     response->setLength();
     request->send(response);
   });
@@ -1032,19 +1042,13 @@ void rest_api() {
     }
   });
 
-  webServer.on("/api/router", HTTP_GET, [](AsyncWebServerRequest* request) {
-    AsyncJsonResponse* response = new AsyncJsonResponse();
-    JsonObject root = response->getRoot();
-
+  static const auto collectRouter = [](JsonObject root) {
     root["lights"] = lights.toString();
     root["boost_heat"]["active"] = yasolr_is_boost_heat_active();
     root["boost_heat"]["remaining_seconds"] = yasolr_boost_heat_remaining_seconds();
     root["boost_heat"]["duration_hours"] = config.get<uint8_t>(KEY_BOOST_HEAT_DURATION);
-    if (!yasolr_lock_boost_schedule_config()) {
-      delete response;
-      request->send(503, "text/plain", "Boost Heat schedule configuration unavailable");
-      return;
-    }
+    if (!yasolr_lock_boost_schedule_config())
+      return false;
     root["boost_heat"]["schedule_enabled"] = config.get<bool>(KEY_BOOST_SCHEDULE_ENABLE);
     root["boost_heat"]["schedule_start"] = config.getString(KEY_BOOST_SCHEDULE_START);
     root["boost_heat"]["schedule_end"] = config.getString(KEY_BOOST_SCHEDULE_END);
@@ -1103,7 +1107,16 @@ void rest_api() {
           values.add(std::isfinite(harmonic) ? harmonic : NAN);
       }
     }
+    return true;
+  };
 
+  webServer.on("/api/router", HTTP_GET, [](AsyncWebServerRequest* request) {
+    AsyncJsonResponse* response = new AsyncJsonResponse();
+    if (!collectRouter(response->getRoot())) {
+      delete response;
+      request->send(503, "text/plain", "Boost Heat schedule configuration unavailable");
+      return;
+    }
     response->setLength();
     request->send(response);
   });
@@ -1114,6 +1127,44 @@ void rest_api() {
     response->setLength();
     request->send(response);
   });
+
+  static AsyncWebSocket live("/api/live");
+  live.handleHandshake([](AsyncWebServerRequest* request) {
+    const String& origin = request->header("Origin");
+    return origin.isEmpty() || origin == "http://" + request->host() || origin == "https://" + request->host();
+  });
+  webServer.addHandler(&live);
+
+  static Mycila::Task liveTask("Dashboard", []() {
+    live.cleanupClients();
+    if (!live.count() || !live.availableForWriteAll())
+      return;
+
+    JsonDocument doc;
+    if (!collectRouter(doc["router"].to<JsonObject>())) {
+      ESP_LOGW(TAG, "Dashboard: Boost Heat schedule configuration unavailable");
+      return;
+    }
+    collectGrid(doc["grid"].to<JsonObject>());
+    collectSolar(doc["solar"].to<JsonObject>());
+    collectTime(doc["time"].to<JsonObject>());
+    collectSystem(doc["system"].to<JsonObject>());
+    collectWarnings(doc["warnings"].to<JsonArray>());
+    if (doc.overflowed()) {
+      ESP_LOGE(TAG, "Dashboard snapshot exceeds available memory");
+      return;
+    }
+
+    auto buffer = live.makeBuffer(measureJson(doc));
+    if (!buffer || !buffer->get() || serializeJson(doc, buffer->get(), buffer->length()) != buffer->length()) {
+      delete buffer;
+      ESP_LOGE(TAG, "Cannot serialize dashboard snapshot");
+      return;
+    }
+    live.textAll(buffer);
+  });
+  liveTask.setInterval(1000);
+  unsafeTaskManager.addTask(liveTask);
 
   webServer.on("/api/router/output1/calibrate", HTTP_POST, [](AsyncWebServerRequest* request) {
     request->send(startCalibration(0) ? 200 : 409);

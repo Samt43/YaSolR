@@ -263,7 +263,7 @@
     const hist = { grid: [], routed: [], solar: [] };
     let solarOn = false;
     const outputs = {};
-    let router = null, activeTab = "home", timer = null;
+    let router = null, activeTab = "home";
 
     function toast(msg) {
       const t = $("toast");
@@ -284,16 +284,6 @@
       return res;
     }
     const getJson = async (path) => (await api(path)).json();
-    async function refreshTime() {
-      try {
-        const t = await getJson("/api/time");
-        $("device-time").textContent = t.local || "Time unavailable";
-      } catch (e) {
-        $("device-time").textContent = "Time unavailable";
-        $("device-time").title = e.message;
-      }
-    }
-
     function updatePowerGauge(kind, power) {
       const valid = typeof power === "number" && Number.isFinite(power) && power >= 0;
       const arc = $("grid-" + kind + "-arc");
@@ -342,10 +332,8 @@
       try {
         await api(path, "POST", body);
         if (okMsg) toast(okMsg);
-        refreshHome();
       } catch (e) {
         toast(e.message);
-        refreshHome();
       }
     }
 
@@ -529,12 +517,7 @@
       $("grid-returned").textContent = fmt(metrics.energy_returned, 0, "Wh");
     }
 
-    let refreshing = false, tick = 0;
-    async function refreshHome() {
-      if (refreshing || activeTab !== "home") return;
-      refreshing = true;
-      try {
-        const [r, g] = await Promise.all([getJson("/api/router"), getJson("/api/grid")]);
+    function renderHome({ router: r, grid: g, solar: s, warnings: w }) {
         router = r;
         const rm = r.metrics || {}, gm = g || {};
         $("grid-power").textContent = fmt(gm.power, 0);
@@ -564,8 +547,7 @@
         updateOutput("output1", "Output 1", r.output1);
         updateOutput("output2", "Output 2", r.output2);
 
-        let solar = null;
-        try { const s = await getJson("/api/f1atb/solar"); if (typeof s.power === "number") solar = s.power; } catch (e) {}
+        const solar = typeof s.power === "number" ? s.power : null;
         solarOn = solar !== null;
         updatePowerGauge("solar", solar);
         $("solar-legend").style.display = solarOn ? "" : "none";
@@ -574,19 +556,8 @@
         push(hist.solar, solarOn ? solar : 0);
         drawChart();
 
-        if (tick++ % 5 === 0) {
-          const w = await getJson("/api/warnings");
-          $("warnings").style.display = w.length ? "block" : "none";
-          $("warnings-list").innerHTML = w.map((m) => `<li>${esc(m)}</li>`).join("");
-        }
-      } catch (e) {
-        updateGridGauge(null);
-        updateGridDetails({});
-        updatePowerGauge("routed", null);
-        updatePowerGauge("solar", null);
-        /* device busy or restarting: retry on next tick */
-      }
-      refreshing = false;
+        $("warnings").style.display = w.length ? "block" : "none";
+        $("warnings-list").innerHTML = w.map((m) => `<li>${esc(m)}</li>`).join("");
     }
 
     $("boost-toggle").addEventListener("click", () => post("/api/router/boost-heat", { state: router && router.boost_heat.active ? "off" : "on" }));
@@ -603,10 +574,7 @@
       button.addEventListener("click", () => post(`/api/router/${button.dataset.output}/pzem-sync`, null, "PZEM pairing started"));
     });
 
-    async function refreshSystem() {
-      try {
-        const s = await getJson("/api/system");
-        $("title").textContent = `${s.app.name} ${s.app.model}`;
+    function renderSystem(s) {
         $("sys-app").innerHTML = row("Name", s.app.name) + row("Model", s.app.model) + row("Version", s.app.version) +
           row("Latest version", s.app.latest_version || "-") + row("Manufacturer", s.app.manufacturer);
         $("sys-device").innerHTML = row("ID", s.device.id) + row("Chip", `${s.device.model} rev ${s.device.revision}`) +
@@ -620,7 +588,6 @@
         const f = s.firmware;
         $("sys-fw").innerHTML = row("Build env", f.build.env) + row("Branch", f.build.branch) + row("Hash", f.build.hash) +
           row("Built", f.build.timestamp) + row("Debug", f.debug ? "yes" : "no");
-      } catch (e) { /* ignore */ }
     }
 
     function afterRestart() {
@@ -692,20 +659,55 @@
       document.querySelectorAll("section").forEach((s) => s.classList.toggle("active", s.id === name));
       document.querySelectorAll("nav button").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
       if (name === "config") loadConfig();
-      if (name === "system") refreshSystem();
-      if (name === "home") refreshHome();
       history.replaceState(null, "", "#" + name);
     }
     document.querySelectorAll("nav button").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
 
-    timer = setInterval(() => {
-      refreshTime();
-      if (activeTab === "home") refreshHome();
-      else if (activeTab === "system") refreshSystem();
-    }, 1000);
+    let socket, timer, retryDelay = 1000;
+    function disconnect() {
+      clearTimeout(timer);
+      if (socket) {
+        socket.onclose = socket.onmessage = null;
+        socket.close();
+        socket = null;
+      }
+    }
 
-    refreshSystem();
-    refreshTime();
+    function reconnect() {
+      disconnect();
+      $("device-time").textContent = "Reconnecting…";
+      updateGridGauge(null);
+      updateGridDetails({});
+      updatePowerGauge("routed", null);
+      updatePowerGauge("solar", null);
+      timer = setTimeout(connect, retryDelay);
+      retryDelay = Math.min(retryDelay * 2, 15000);
+    }
+
+    function connect() {
+      socket = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/live`);
+      socket.onclose = reconnect;
+      timer = setTimeout(reconnect, 10000);
+      socket.onmessage = ({ data }) => {
+        try {
+          const snapshot = JSON.parse(data);
+          const { app } = snapshot.system;
+          $("title").textContent = `${app.name} ${app.model}`;
+          $("device-time").textContent = snapshot.time.local || "Time unavailable";
+          if (activeTab === "home") renderHome(snapshot);
+          if (activeTab === "system") renderSystem(snapshot.system);
+          retryDelay = 1000;
+          clearTimeout(timer);
+          timer = setTimeout(reconnect, 10000);
+        } catch (e) {
+          console.error("Cannot render dashboard snapshot", e);
+          reconnect();
+        }
+      };
+    }
+
+    window.addEventListener("pagehide", disconnect);
+    window.addEventListener("pageshow", connect);
     showTab(["home", "config", "system"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "home");
   </script>
 </body>

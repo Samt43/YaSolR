@@ -1,5 +1,15 @@
 # REST API
 
+## `/api/live` (WebSocket)
+
+Connect to `ws://<esp-ip>/api/live` for a read-only JSON snapshot every second.
+The upgrade uses the same authentication as the REST API. Browser clients must
+connect from the same host and port. No subscription message is needed.
+
+Each text frame contains `router`, `grid`, `solar`, `time`, `system` and
+`warnings`, matching the corresponding GET responses (`solar` uses
+`/api/f1atb/solar`). Commands and configuration still use HTTP.
+
 ## `/api`
 
 List all available endpoints
